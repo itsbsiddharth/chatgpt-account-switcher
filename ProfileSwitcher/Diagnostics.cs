@@ -1,0 +1,66 @@
+﻿#if TEST
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
+using Map=System.Collections.Generic.Dictionary<string,object>;
+namespace AccountDesk {
+static partial class Diagnostics {
+    static int n;
+    static void Ok(bool v,string test){if(!v)throw new Exception("FAIL "+test);n++;}
+    static void Blocks(Action action,string label){try{action();}catch(DeskError){n++;return;}throw new Exception("FAIL "+label);}
+    static Account Sim(int i) {return new Account{Slot=i,Name="profile"+(i+1)+"@example.com",Key="a"+i,Plan="plus",Present=true,Compatible=true,Allowed=true,Loaded=true,
+      Short=new Meter{Remaining=Math.Max(0,73-i*26),Reset=Data.Now+15740-i%3*5000},Week=new Meter{Remaining=45-i*15%44,Reset=Data.Now+364930-i%3*80000},Passes=i.ToString(),Credit="0",Checked=Data.Now};}
+    static void Fixture(){
+        string tmp=Path.GetFullPath(Path.Combine("..","fixture-"+Guid.NewGuid().ToString("N")));
+        Paths.Root=Path.Combine(tmp,"profiles");Paths.Default=Path.Combine(tmp,"default");
+        Directory.CreateDirectory(Paths.Default);Paths.Prepare();
+        for(int k=0;k<3;k++){Directory.CreateDirectory(Paths.Dir(k));File.WriteAllText(Paths.Auth(k),"test-"+k);}
+        Func<int,string> read=i=>File.ReadAllText(Paths.Auth(i));
+        Service.VerifiedExchange(1,()=>read(0)=="test-1" && read(1)=="test-0",()=>true);
+        Ok(read(0)=="test-1" && read(2)=="test-2","exchange 1");
+        Service.VerifiedExchange(2,()=>read(0)=="test-2" && read(2)=="test-1",()=>true);
+        Ok(read(0)=="test-2" && read(1)=="test-0","exchange 2");
+        Blocks(()=>Service.VerifiedExchange(1,()=>false,()=>true),"rollback");
+        Ok(read(0)=="test-2" && read(1)=="test-0","rollback file check");
+        Blocks(()=>Service.VerifiedExchange(1,()=>true,()=>false),"running");
+        Ok(read(0)=="test-2","no change while running");
+        File.Replace(Paths.Auth(1),Paths.Auth(0),Paths.Pending(1));Paths.Prepare();
+        Ok(read(1)=="test-2" && read(0)=="test-0","interrupted swap");
+        File.WriteAllText(Path.Combine(Paths.Default,"config.toml"),"cli_auth_credentials_store = 'keyring'");
+        Blocks(()=>Service.CheckFiles(1),"credential backend");
+        Blocks(()=>Service.CheckFiles(-1),"unknown slot");
+        for(int k=3;k<=50;k++){int next=Paths.Next();Ok(next==k,"dynamic allocation");Directory.CreateDirectory(Paths.Dir(k));File.WriteAllText(Paths.Auth(k),"test-"+k);}
+        Ok(Paths.Slots().Length==51 && Paths.Next()==51,"enumerate 51 profiles");
+        File.Move(Paths.Auth(15),Path.Combine(tmp,"removed-15"));
+        Ok(Paths.Slots().Length==50 && Paths.Next()==15,"sparse profiles");
+        File.Delete(Path.Combine(Paths.Default,"config.toml"));
+        Service.VerifiedExchange(50,()=>read(0)=="test-50" && read(50)=="test-0",()=>true);
+        Ok(read(0)=="test-50","profile 50 switch");
+        Ok(Client.ValidLogin(new Uri("https://auth.openai.com/login")) && !Client.ValidLogin(new Uri("https://auth.openai.com.invalid/login"))&&!Client.ValidLogin(new Uri("http://chatgpt.com/")),"browser origins");
+        Map test=new JavaScriptSerializer().Deserialize<Map>(@"{ 'accountId':'demo','ordinaryUsageAllowed':false,'rateLimitsByLimitId':{'codex':{'primary':{'usedPercent':17,'windowDurationMins':10080},'secondary':{'usedPercent':130,'windowDurationMins':300}}},'rateLimitResetCredits':{'availableCount':4,'credits':[{'title':'Reset pass','status':'available'}]}}".Replace((char)39,(char)34));
+        var sample=new Account{AccountId="demo"};sample.Limits(test);
+        Ok(sample.Allowed==false && sample.Passes=="4" && sample.PassDetails.Contains("Reset pass") && sample.Credit=="—" && sample.Short.Remaining==null && sample.Week.Remaining==83 && sample.Week.Reset==null,"usage dimensions");
+        Blocks(()=>new Account{AccountId="unknown"}.Limits(test),"identity mismatch");
+        Ok(Meter.From(null,300).Remaining==null,"missing window");
+        Ok(Client.Expired(new Map{{"message","HTTP 401"}}),"HTTP code standalone");
+        Ok(Client.Expired(new Map{{"code",401}})&&!Client.Expired(new Map{{"message","HTTP 4010"}}),"auth codes");
+        Blocks(()=>sample.Limits(new Map{{"accountId","demo"},{"rateLimits",new Map{{"limitId","codex"}}}}),"empty windows");
+        Ok(Data.Date(long.MaxValue)=="Not reported","malformed timestamp");
+    }
+    [STAThread]public static int Main(string[] args){
+        if(args.Length==1&&args[0]=="--wait-probe"){Thread.Sleep(30000);return 0;}
+        try{
+            Fixture();Extra();Console.WriteLine("Passed "+n+" local checks.");
+            return 0;
+        }catch(Exception e){Console.Error.WriteLine(e);return 1;}
+    }
+}
+}
+#endif
+
+
+
+

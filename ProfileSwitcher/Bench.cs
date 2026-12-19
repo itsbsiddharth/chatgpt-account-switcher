@@ -1,0 +1,88 @@
+﻿#if TEST
+using System;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Threading;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Media;
+namespace AccountDesk {
+partial class Desk {
+    public void Measure(Account[] accounts,bool options=false){
+        cards=accounts;board=new Board{LocalTimes=options,ShowResets=options};
+        foreach(var a in accounts)board.Accept(Board.Key(a.Slot),a,true,1,Data.Now);
+        var timer=Stopwatch.StartNew();
+        Status("");Draw();var visual=(FrameworkElement)Content;visual.Measure(new Size(Width-16,Height-40));
+        visual.Arrange(new Rect(0,0,Width-16,Height-40));visual.UpdateLayout();
+        double dashboard=timer.Elapsed.TotalMilliseconds;
+        BuildQuick();timer.Restart();FillQuick();
+        var popup=(FrameworkElement)quick.Content;popup.Measure(new Size(quick.Width,quick.Height));
+        popup.Arrange(new Rect(0,0,quick.Width,quick.Height));popup.UpdateLayout();
+        double panel=timer.Elapsed.TotalMilliseconds;
+        if(accounts.Length<=4 && (FindViewer(dashboardList).ScrollableHeight>0||FindViewer(popupList).ScrollableHeight>0))
+            throw new Exception("Unnecessary scrolling");
+        if(accounts.Length==4 && !board.LocalTimes){
+            Status("");
+            SavePreview(popup,quick.Width,quick.Height,@"..\switcher-quick.png");
+            SavePreview(visual,Width-16,Height-40,@"..\switcher-dashboard.png");
+        }
+        if(options)SavePreview(popup,quick.Width,quick.Height,@"..\switcher-options.png");
+        if(quickRows.Count!=accounts.Length||rows.Count!=accounts.Length)throw new Exception("Rows missing");
+        Console.WriteLine("{0,3} accounts | dashboard {1:N1} ms | quick view {2:N1} ms",accounts.Length,dashboard,panel);
+    }
+    static partial class Checks {
+        public static bool Names(){
+            var first=new Account{Key="1",Name="same@example.com"};
+            var second=new Account{Key="2",Name="same@example.net"};
+            return ShortAccountName(first,new[]{first},false,"")=="same"
+                &&ShortAccountName(first,new[]{first,second},false,"")=="same@example.com"
+                &&ShortAccountName(first,new[]{first},true,"")=="same@example.com"
+                &&ShortAccountName(first,new[]{first},false,"Personal")=="Personal";
+        }
+    }
+    public static bool NamesTest(){return Checks.Names();}
+    public void Release(){if(quick!=null)quick.Close();}
+}
+static partial class Diagnostics {
+    static void Extra(){
+        long now=Data.Now;
+        var b=new Board();var current=Sim(0);var saved=Sim(1);
+        b.Accept(Board.Key(0),current,true,8,now);
+        b.Accept(Board.Key(1),saved,true,9,now);
+        var st=b.For(current);
+        Ok(Board.Fresh(st,now),"fresh");
+        Ok(!Board.Fresh(st,now+1000),"old");
+        Board.RecheckIdentity(st,10);
+        Ok(st.Last==current&&!st.Verified&&st.Next==0,"external auth change invalidates data");
+        var updated=Sim(0);updated.Checked=now+3;updated.Short.Reset=now+12000;
+        b.Accept(Board.Key(0),updated,true,10,now+3);
+        Ok(Board.Fresh(st,now+3),"identity rechecked");
+        Ok(Board.NextSuccess(updated,true,now+3)<=now+15,"focused active interval");
+        Ok(Board.NextSuccess(updated,false,now+3)>now+15,"lower tray polling");
+        b.Fail(st,"Network unavailable",now+4);
+        Ok(!Board.Fresh(st,now+4)&&st.Last==updated&&st.Next==now+34,"outage and backoff");
+        st.Stats="sample";
+        b.Exchanged(1,9,10);
+        Ok(b.State("codex.0").Last.Key==saved.Key&&b.State("codex.1").Stats=="sample","usage follows login");
+        Ok(!b.State("codex.0").Verified&&!b.State("codex.1").Verified,"no fresh quota claim after file exchange");
+        b.LocalTimes=b.ShowResets=true;b.Save();b.Save();File.WriteAllText(Board.FileName,"invalid");
+        bool recovered;var repaired=Board.Load(out recovered);
+        Ok(recovered&&repaired.Items.Count==2&&!repaired.State("codex.0").Verified,"protected backup recovery");
+        Ok(repaired.LocalTimes&&repaired.ShowResets,"display settings survive recovery");
+        Ok(!new Board().ShowResets&&!new Board().LocalTimes,"minimal display by default");
+        Ok(Desk.NamesTest(),"short names, aliases and email collision");
+        Ok(WindowCheck.Installed(@"C:\Program Files\WindowsApps\OpenAI.Codex_99.1.2.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe"),"official package");
+        Ok(!WindowCheck.Installed(@"C:\Temp\ChatGPT.exe"),"unrelated executables rejected");
+        Ok(Blockers.QuitLabel("Quit ChatGPT\tCtrl+Q")&&!Blockers.QuitLabel("Close"),"menu command");
+        var cancelled=new CancellationToken(true);
+        bool caught=false;try{Blockers.Wait(()=>new Blockers{Desktop=true},s=>{},cancelled,0);}catch(OperationCanceledException){caught=true;}
+        Ok(caught,"cancel before modifying login");
+        var window=new Desk(true);
+        foreach(int count in new[]{1,3,4,10,50,100})window.Measure(Enumerable.Range(0,count).Select(Sim).ToArray());
+        window.Measure(Enumerable.Range(0,4).Select(Sim).ToArray(),true);
+        window.Release();
+    }
+}
+}
+#endif
