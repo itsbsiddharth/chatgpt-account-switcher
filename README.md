@@ -41,6 +41,17 @@ Get-FileHash .\ChatGPT-Account-Switcher-Setup.exe -Algorithm SHA256
 - Percentages show **how much is left**. The active account refreshes about every five seconds while focused. Other accounts refresh less often. Countdown timers tick locally. Offline readings can be stale.
 - For a long list, type the start of a name to bring it into view, or use Home, End, Page Up and Page Down.
 
+## Move accounts to another PC (local build)
+
+Use the updated build on both PCs. The v0.1.0 downloads above predate this feature.
+
+1. Open **Settings → Export accounts**, select accounts and click **Save file**.
+2. Move `profiles.accounts.json` privately to the new PC. It contains email addresses, account fingerprints, display names and order in plain text. Keep it out of public repos and bug reports.
+3. Open **Settings → Import accounts**, review the list and click **Import**. Existing local preferences take priority.
+4. Close Settings and choose **Finish sign-in** on the dashboard. Sign in through OpenAI for each missing account. The list survives restarts. **Skip** dismisses a reminder.
+
+The file carries no passwords, login tokens, chats or usage history. Older `.layout.json` files still restore names and order.
+
 ## If switching stops
 
 - **No account appears** — Confirm the Store desktop app is installed and signed in. Browser-only sessions, API keys, custom Codex homes and keyring storage are unsupported.

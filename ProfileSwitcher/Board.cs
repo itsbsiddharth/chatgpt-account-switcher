@@ -20,6 +20,7 @@ class ProviderState {
 class Board {
  public Dictionary<string,ProviderState> Items=new Dictionary<string,ProviderState>();
  public Dictionary<string,string> Labels=new Dictionary<string,string>();
+ public Dictionary<string,string> ToConnect=new Dictionary<string,string>();
  public Dictionary<string,int> Order=new Dictionary<string,int>();
  public string Shortcut="U"; public bool Notifications=true,FullEmail=false,ShowResets=false,LocalTimes=false;
  public int Threshold=15;
@@ -42,6 +43,7 @@ class Board {
    try{
     var b=JS().Deserialize<Board>(ReadPrivate(path));
     if(b==null||b.Items==null||b.Order==null||b.Labels==null||b.Items.Values.Any(v=>v==null||v.Trend==null))throw new IOException();
+    if(b.ToConnect==null)b.ToConnect=new Dictionary<string,string>();
     foreach(var key in b.Items.Keys.Where(k=>!k.StartsWith("codex.",StringComparison.Ordinal)).ToArray())b.Items.Remove(key);
     foreach(var v in b.Items.Values){v.Verified=false;v.Next=0;if(v.Last!=null)v.Last.Compatible=false;}
     return b;
@@ -124,6 +126,7 @@ class Board {
    if(x!="")note="5-hour · "+x;
    if(y!="")note+=(note!=""?"   /   ":"")+"Weekly · "+y;
   }
+  ToConnect.Remove(a.Key);
   s.Last=a;s.Next=NextSuccess(a,focused,now);s.Attempt=now;s.Verified=true;s.Issue="";s.Failures=0;
   var last=s.Trend.LastOrDefault();
   if(last==null||last.Time/900!=a.Checked/900||last.Five!=a.Short.Remaining||last.Week!=a.Week.Remaining)

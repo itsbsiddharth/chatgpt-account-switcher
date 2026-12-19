@@ -37,7 +37,7 @@ partial class Desk : Window {
         Warning="#E5BC7C", Confirmed="#AEC7A7";
     static readonly Dictionary<string,SolidColorBrush> BrushesByColor=new Dictionary<string,SolidColorBrush>();
     readonly TextBlock status=Text("Starting…",12,Quiet);
-    readonly Button stop, settings, add;
+    readonly Button stop, settings, add, reconnect;
     readonly TextBlock shortcut=Text("",12,Quiet);
     readonly ListBox dashboardList;
     ListBox popupList;
@@ -134,7 +134,9 @@ partial class Desk : Window {
         footer=Stack(Line(),Space(6),Pair(status,stop));DockPanel.SetDock(footer,Dock.Bottom);content.Children.Add(footer);
         add=Button("+   Add account",()=>Connect(new Account{Slot=Paths.Next()}),false,true);
         add.HorizontalAlignment=HorizontalAlignment.Left;
-        var bottom=Stack(Space(6),add);
+        reconnect=Button("",()=>PendingAccounts(this),false,true);
+        reconnect.Visibility=Visibility.Collapsed;
+        var bottom=Stack(Space(6),Pair(add,reconnect));
         DockPanel.SetDock(bottom,Dock.Bottom);content.Children.Add(bottom);
         dashboardList=VirtualList(rows);content.Children.Add(dashboardList);
         BindNavigation(this,dashboardList);
@@ -305,6 +307,9 @@ partial class Desk : Window {
     double RowHeight(bool compact){return compact?(cards.Length>8?50:56):(cards.Length>7?56:64);}
     void Draw(){
         shortcut.Text="Quick view    Ctrl + Alt + "+board.Shortcut;
+        reconnect.Visibility=board.ToConnect.Count>0?Visibility.Visible:Visibility.Collapsed;
+        reconnect.Content="Finish sign-in ("+board.ToConnect.Count+")";
+        reconnect.IsEnabled=!working&&queued==null;
         add.IsEnabled=!working&&queued==null;
         if(fittedCount!=cards.Length){
             fittedCount=cards.Length;
@@ -392,9 +397,9 @@ partial class Desk : Window {
         var notice=Check("Notify when an allowance falls to "+board.Threshold+"%",board.Notifications);
         var error=Para("",12,Warning);
         var panel=Stack(startup,full,local,resets,notice,Space(6),Row(Text("Quick view shortcut   Ctrl + Alt +",13,Quiet),Gutter(8),hot),
-            Space(11),Line(),Space(10),Text("Move profile settings",13,TextColor,true),
-            Para("Names and order only. Sign in separately on each PC.",12),Space(6),
-            Row(Button("Import layout",()=>TransferLayout(false,error)),Gutter(8),Button("Export layout",()=>TransferLayout(true,error))),
+            Space(11),Line(),Space(10),Text("Move accounts to another PC",13,TextColor,true),
+            Para("Exports emails, names and order. Sign in on the new PC.",12),Space(6),
+            Row(Button("Import accounts",()=>TransferAccounts(false,error)),Gutter(8),Button("Export accounts",()=>TransferAccounts(true,error))),
             Space(11),error,Space(9));
         var w=Dialog(this,"Settings",panel);
         panel.Children.Add(Pair(Button("Cancel",()=>w.Close(),false,true),Button("Save",()=>{

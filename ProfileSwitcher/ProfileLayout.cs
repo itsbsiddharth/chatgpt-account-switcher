@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
+using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 
@@ -40,7 +41,7 @@ sealed class ProfileLayout {
             Data.Check(Regex.IsMatch(item.Key,@"\A[A-F0-9]{64}\z") && item.Value>=0 && item.Value<=999999,invalid);
         foreach(var item in layout.Names)
             Data.Check(layout.Positions.ContainsKey(item.Key) && item.Value!=null &&
-                item.Value.Length<=60 && !item.Value.Any(Char.IsControl),invalid);
+                item.Value.Length<=60 && !item.Value.Any(c=>Char.IsControl(c)||Char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format),invalid);
         // Only fill empty settings. Existing choices on this PC take priority.
         foreach(var item in layout.Names)
             if(!board.Labels.ContainsKey(item.Key))board.Labels.Add(item.Key,item.Value);
@@ -50,39 +51,170 @@ sealed class ProfileLayout {
     }
 }
 
-partial class Desk {
-    int ApplyLayout(string path) {
-        var names=new Dictionary<string,string>(board.Labels);
-        var order=new Dictionary<string,int>(board.Order);
-        int count=ProfileLayout.Merge(board,File.ReadAllText(path));
-        try { board.Save(); }
-        catch { board.Labels=names;board.Order=order;throw; }
-        Render();
-        return count;
+sealed class AccountTransfer {
+    public string Format {get;set;}
+    public Dictionary<string,string> Emails {get;set;}
+    public ProfileLayout Layout {get;set;}
+
+    public static AccountTransfer Create(Board board,IEnumerable<Account> selected) {
+        var accounts=selected.Where(a=>a.Known).GroupBy(a=>a.Key).Select(g=>g.First()).ToArray();
+        Data.Check(accounts.Length>0,"Select at least one account.");
+        return new AccountTransfer {
+            Format="switcher-accounts-v1",
+            Emails=accounts.ToDictionary(a=>a.Key,a=>a.Name),
+            Layout=new JavaScriptSerializer().Deserialize<ProfileLayout>(ProfileLayout.Export(board,accounts))
+        };
     }
 
-    void TransferLayout(bool export,TextBlock message) {
-        FileDialog picker = export ? (FileDialog)new SaveFileDialog { FileName="accounts.layout.json" }
-                                   : new OpenFileDialog();
-        picker.Filter="Account layout (*.layout.json)|*.layout.json";
-        picker.DefaultExt=".layout.json";
-        if(picker.ShowDialog()!=true)return;
+    public string Serialize() { return new JavaScriptSerializer().Serialize(this); }
+
+    public static AccountTransfer Parse(string json) {
+        const string invalid="Choose an account file exported by this app.";
         try {
-            string path=picker.FileName;
-            Data.Check(path.EndsWith(".layout.json",StringComparison.OrdinalIgnoreCase),"Select a .layout.json file.");
-            Paths.Plain(path);
-            if(export) {
-                string json=ProfileLayout.Export(board,cards);
-                using(var output=new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)))
-                    output.Write(json);
-                message.Text="Layout saved. Keep your display names private.";
-            } else {
-                Data.Check(new FileInfo(path).Length<=2097152,"Layout file is too large.");
-                int count=ApplyLayout(path);
-                message.Text="Read "+count+" profiles. Sign in to missing accounts with Add account.";
+            var js=new JavaScriptSerializer { RecursionLimit=8 };
+            var fields=js.Deserialize<Dictionary<string,object>>(json);
+            Data.Check(fields!=null && fields.Count==3 && fields.ContainsKey("Format") &&
+                fields.ContainsKey("Layout") && fields.ContainsKey("Emails"),invalid);
+            var result=js.Deserialize<AccountTransfer>(json);
+            Data.Check(result.Format=="switcher-accounts-v1" && result.Emails!=null &&
+                result.Layout!=null && result.Emails.Count>0,invalid);
+            var count=ProfileLayout.Merge(new Board(),js.Serialize(result.Layout));
+            Data.Check(count==result.Emails.Count,invalid);
+            foreach(var item in result.Emails) {
+                string email=item.Value;
+                Data.Check(result.Layout.Positions.ContainsKey(item.Key) && email!=null &&
+                    email.Length<=254 && Regex.IsMatch(email,@"\A[^\s@]+@[^\s@]+\z") &&
+                    !email.Any(c=>Char.IsControl(c)||Char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format),invalid);
             }
-        } catch(DeskError e) { message.Text=e.Message; }
-          catch { message.Text=export?"Choose a new filename in a writable folder.":"Could not load or save the layout."; }
+            return result;
+        } catch { throw new DeskError(invalid); }
+    }
+
+    public void Apply(Board dest,IEnumerable<string> connected) {
+        ProfileLayout.Merge(dest,new JavaScriptSerializer().Serialize(Layout));
+        var existing=new HashSet<string>(connected);
+        foreach(var entry in Emails)
+            if(!existing.Contains(entry.Key) && !dest.ToConnect.ContainsKey(entry.Key))
+                dest.ToConnect.Add(entry.Key,entry.Value);
+    }
+}
+
+partial class Desk {
+    static ScrollViewer TransferList(StackPanel panel) {
+        return new ScrollViewer { Content=panel,MaxHeight=Math.Min(290,SystemParameters.WorkArea.Height*.40),
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
+    }
+
+    void PendingAccounts(Window owner) {
+        var list=Stack();
+        var panel=Stack(Text("Finish sign-in",18,TextColor,true),Space(8),
+            Para("Choose the matching account on the OpenAI sign-in page. Skip removes only the reminder.",12),
+            Space(12),TransferList(list));
+        var dialog=Dialog(owner,"Imported accounts",panel,470);
+        foreach(var item in board.ToConnect.ToArray()) {
+            var entry=item;
+            var actions=Row(Button("Skip",()=>{
+                board.ToConnect.Remove(entry.Key);Save();Render();dialog.Close();
+            },false,true),Button("Sign in",()=>{
+                dialog.Close();
+                if(!board.ToConnect.ContainsKey(entry.Key))return;
+                int slot=Paths.Next();
+                Work("Waiting for sign-in...",ct=>{
+                    svc.Connect(slot,false,ct,Progress);
+                    var actual=svc.Read(slot,ct,false);
+                    Data.Check(actual.Known,"Could not verify the new sign-in. The reminder is still available.");
+                    Data.Check(actual.Key==entry.Key,"A different account signed in. Use Finish sign-in for the intended account.");
+                },"Sign-in matched. Checking usage...");
+            }));
+            var label=Text(entry.Value,13);label.ToolTip=entry.Value;
+            list.Children.Add(Stack(Pair(label,actions),Space(5)));
+        }
+        dialog.ShowDialog();
+    }
+
+    IEnumerable<string> ConnectedKeys() {
+        return cards.Where(a=>a.Known && board.For(a).Verified).Select(a=>a.Key);
+    }
+
+    void ImportConfirmed(string json,bool legacy) {
+        var names=new Dictionary<string,string>(board.Labels);
+        var order=new Dictionary<string,int>(board.Order);
+        var pending=new Dictionary<string,string>(board.ToConnect);
+        try {
+            if(legacy)ProfileLayout.Merge(board,json);
+            else AccountTransfer.Parse(json).Apply(board,ConnectedKeys());
+            board.Save();
+        } catch {board.Labels=names;board.Order=order;board.ToConnect=pending;throw;}
+        Render();
+    }
+
+    void TransferAccounts(bool export,TextBlock message) {
+        var owner=Window.GetWindow(message);
+        try {
+            var list=Stack();
+            if(export) {
+                var choices=new Dictionary<CheckBox,Account>();
+                foreach(var a in cards.Where(a=>a.Known).GroupBy(a=>a.Key).Select(g=>g.First())) {
+                    var box=Check(a.Name,true);choices.Add(box,a);list.Children.Add(box);
+                }
+                Data.Check(choices.Count>0,"Wait for an account to load.");
+                var error=Para("",12,Warning);
+                var panel=Stack(Text("Export accounts",18,TextColor,true),Space(8),
+                    Para("The file contains email addresses, profile IDs, names and order. Keep it private. Sign-in credentials stay on this PC.",12),
+                    Space(12),TransferList(list),error,Space(8));
+                var dialog=Dialog(owner,"Export accounts",panel,440);
+                panel.Children.Add(Pair(Button("Cancel",()=>dialog.Close(),false,true),Button("Save file",()=>{
+                    try {
+                        var transfer=AccountTransfer.Create(board,choices.Where(p=>p.Key.IsChecked==true).Select(p=>p.Value));
+                        string json=transfer.Serialize();
+                        AccountTransfer.Parse(json);
+                        var picker=new SaveFileDialog { FileName="profiles.accounts.json",DefaultExt=".accounts.json",
+                            Filter="Account list (*.accounts.json)|*.accounts.json",OverwritePrompt=false };
+                        if(picker.ShowDialog(dialog)!=true)return;
+                        string path=picker.FileName;
+                        Data.Check(path.EndsWith(".accounts.json",StringComparison.OrdinalIgnoreCase),"Use a .accounts.json filename.");
+                        Paths.Plain(path);
+                        using(var writer=new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)))
+                            writer.Write(json);
+                        message.Text="Exported "+transfer.Emails.Count+" account(s).";
+                        dialog.Close();
+                    } catch(DeskError e) {error.Text=e.Message;}
+                      catch {error.Text="Choose a new filename in a writable folder.";}
+                },true)));
+                dialog.ShowDialog();return;
+            }
+            var open=new OpenFileDialog { Filter="Account lists and layouts|*.accounts.json;*.layout.json" };
+            if(open.ShowDialog(owner)!=true)return;
+            bool legacy=open.FileName.EndsWith(".layout.json",StringComparison.OrdinalIgnoreCase);
+            Data.Check(legacy||open.FileName.EndsWith(".accounts.json",StringComparison.OrdinalIgnoreCase),"Select an exported account list.");
+            Paths.Plain(open.FileName);
+            Data.Check(new FileInfo(open.FileName).Length<=2097152,"File is too large.");
+            string input=File.ReadAllText(open.FileName);
+            if(legacy) {
+                int n=ProfileLayout.Merge(new Board(),input);
+                list.Children.Add(Text(n+" saved layout entries",13));
+            } else {
+                var transfer=AccountTransfer.Parse(input);
+                var connected=new HashSet<string>(ConnectedKeys());
+                foreach(var item in transfer.Emails) {
+                    string alias;
+                    transfer.Layout.Names.TryGetValue(item.Key,out alias);
+                    var label=Text(item.Value,13);label.ToolTip=item.Value;
+                    if(!String.IsNullOrEmpty(alias))list.Children.Add(Text(alias,12,Quiet));
+                    list.Children.Add(Stack(Pair(label,Text(connected.Contains(item.Key)?"Connected":"Sign in",12,Quiet)),Space(8)));
+                }
+            }
+            var preview=Stack(Text(legacy?"Import layout":"Import accounts",18,TextColor,true),Space(8),
+                Para("Only import your own file. Existing names and order take priority. Import saves immediately.",12),
+                Space(14),TransferList(list),Space(8));
+            var confirm=Dialog(owner,"Review import",preview,460);
+            preview.Children.Add(Pair(Button("Cancel",()=>confirm.Close(),false,true),
+                Button("Import",()=>confirm.DialogResult=true,true)));
+            if(confirm.ShowDialog()!=true)return;
+            ImportConfirmed(input,legacy);
+            message.Text=board.ToConnect.Count==0?"Import complete.":"Choose Finish sign-in on the dashboard to connect missing accounts.";
+        } catch(DeskError e) {message.Text=e.Message;}
+          catch {message.Text="Could not read or save account settings.";}
     }
 }
 }
