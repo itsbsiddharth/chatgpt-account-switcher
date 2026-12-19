@@ -1,4 +1,4 @@
-﻿#if TEST
+#if TEST
 using System;
 using System.IO;
 using System.Linq;
@@ -78,6 +78,17 @@ static partial class Diagnostics {
         var cancelled=new CancellationToken(true);
         bool caught=false;try{Blockers.Wait(()=>new Blockers{Desktop=true},s=>{},cancelled,0);}catch(OperationCanceledException){caught=true;}
         Ok(caught,"cancel before modifying login");
+        var source=new Board();
+        var account=Sim(2);account.Key=Data.Fingerprint("mock");
+        source.Labels[account.Key]="Work";source.Order[account.Key]=42;
+        var layout=ProfileLayout.Export(source,new[]{account});
+        Ok(!layout.Contains(account.Name)&&!layout.Contains("Token")&&!layout.Contains("Checked"),"layout excludes accounts and usage");
+        var dest=new Board();
+        Ok(ProfileLayout.Merge(dest,layout)==1&&dest.Label(account)=="Work"&&dest.Rank(account)==42,"layout round trip");
+        dest.Labels[account.Key]="Home";ProfileLayout.Merge(dest,layout);
+        Ok(dest.Label(account)=="Home"&&dest.Items.Count==0,"layout preserves local choices and cannot install sessions");
+        Blocks(()=>ProfileLayout.Merge(dest,"{}"),"wrong file");
+        Blocks(()=>ProfileLayout.Merge(dest,layout.Replace(account.Key,"bad")),"bad layout key");
         var window=new Desk(true);
         foreach(int count in new[]{1,3,4,10,50,100})window.Measure(Enumerable.Range(0,count).Select(Sim).ToArray());
         window.Measure(Enumerable.Range(0,4).Select(Sim).ToArray(),true);

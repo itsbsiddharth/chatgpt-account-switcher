@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -392,6 +392,9 @@ partial class Desk : Window {
         var notice=Check("Notify when an allowance falls to "+board.Threshold+"%",board.Notifications);
         var error=Para("",12,Warning);
         var panel=Stack(startup,full,local,resets,notice,Space(6),Row(Text("Quick view shortcut   Ctrl + Alt +",13,Quiet),Gutter(8),hot),
+            Space(11),Line(),Space(10),Text("Move profile settings",13,TextColor,true),
+            Para("Names and order only. Sign in separately on each PC.",12),Space(6),
+            Row(Button("Import layout",()=>TransferLayout(false,error)),Gutter(8),Button("Export layout",()=>TransferLayout(true,error))),
             Space(11),error,Space(9));
         var w=Dialog(this,"Settings",panel);
         panel.Children.Add(Pair(Button("Cancel",()=>w.Close(),false,true),Button("Save",()=>{

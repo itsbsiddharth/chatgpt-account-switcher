@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -60,7 +60,9 @@ partial class Desk {
             if(stamp==0)Board.Clear(current);else Board.RecheckIdentity(current,stamp);
             current.Stamp=stamp;invalidate=true;
         }
-        foreach(int missing in slots.Except(currentSlots))board.Items.Remove(Board.Key(missing));
+        // Also drop cached slots removed while the app was closed.
+        foreach(string missing in board.Items.Keys.Except(currentSlots.Select(Board.Key)).ToArray())
+            board.Items.Remove(missing);
         slots=currentSlots;
         if(invalidate)Render();
     }
