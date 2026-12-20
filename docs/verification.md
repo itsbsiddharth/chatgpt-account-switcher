@@ -1,6 +1,17 @@
 ﻿# Verification
 
-## Client compatibility and focus regression
+## v0.1.2
+
+- 254 offline checks passed. Synthetic WPF clicks exercised single and bulk selection, row progress and completion. A simulated worker recorded the requested accounts and tested duplicate entries, cancellation, skipped requests, errors and delayed readings. No real model prompt was sent.
+- The desktop lab switched two dummy profiles in 1.12 s through the menu and 1.90 s after an ignored quit command. The refusal fixture left both profiles unchanged. These runs exclude live authentication and the desktop app’s own shutdown time.
+- With seven synthetic profiles, ten WPF layout updates took 78.6 ms for one row versus 365.5 ms for full redraws on the same run. Diagnostics used 2.06 s of CPU and peaked at 82.7 MiB, including the layout tests and image generation.
+- The live read-only probe confirmed both meters and distinct identities across all profiles. The dashboard showed the last readings during startup, then cleared the historical labels. The refresh control disabled during a check and re-enabled afterwards.
+- In a 30-second sample after refreshing, the switcher used 47 ms of CPU time and ended at a 74.4 MiB working set. This covers the switcher process only. Codex runs separately. Timing and memory use vary by machine and load.
+- Setup passed two installations in a disposable directory. Each payload file matched its original.
+
+To reproduce the local checks, follow [Build from source](../README.md#build-from-source). A real desktop restart and a metered turn remain manual checks. Save work and finish any voice session first. After switching, check the account in ChatGPT. For a session start, confirm that only the selected row progresses, then compare the reported reset and percentage with Codex.
+
+## Earlier client compatibility and focus regression
 
 The cached Codex CLI 0.167.0-alpha.3.2 returned an email and workspace ID without the user ID required by the switcher. The bundled 0.179.0-alpha.5.1 client returned all three and confirmed the active session. This explains why the previous build could show cached percentages, mark every row offline and stop before requesting a desktop quit.
 

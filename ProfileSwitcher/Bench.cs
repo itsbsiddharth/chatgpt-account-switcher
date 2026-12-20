@@ -7,8 +7,49 @@ using System.Threading;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Controls;
 namespace AccountDesk {
 partial class Desk {
+    void CheckSessionButtons(FrameworkElement visual){
+        cards[2].Short.Reset=null;
+        Draw();
+        var clicked=(Button)SessionButton(cards[1]);
+        clicked.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if(sessions==null||sessions.Bulk||sessions.Items.Length!=1||sessions.For(cards[1])==null)
+            throw new Exception("Single button did not select its own row");
+        working=true;
+        SessionProgress(sessions.Items[0],SessionStep.Starting,null);
+        stop.Visibility=Visibility.Visible;Status("Starting "+NameFor(cards[1])+"…");Draw();
+        var other=SessionButton(cards[2]) as Button;
+        if(!(SessionButton(cards[1]) is Border)||other==null||other.IsEnabled||!Equals(other.Tag,"paused")||
+            !Equals(other.Content,"Start session")||startAll.IsEnabled)
+            throw new Exception("Wrong row in progress or concurrent request enabled");
+        other.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if(sessions.For(cards[2])!=null)throw new Exception("Unexpected overlap");
+        SavePreview(visual,Width-16,Height-40,@"..\switcher-starting.png");
+        SessionProgress(sessions.Items[0],SessionStep.Completed,null);
+        working=false;stop.Visibility=Visibility.Collapsed;Status("");Draw();
+        if(CanStart(cards[1])||!CanStart(cards[2])||!Equals(startAll.Content,"Start all sessions (1)")||
+            board.For(cards[1]).TurnCompleted==0||board.For(cards[2]).TurnCompleted!=0)
+            throw new Exception("Completion affected an unrelated row");
+        sessions=null;board.For(cards[1]).SessionStartAttempt=0;Draw();
+        startAll.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        if(sessions==null||!sessions.Bulk||sessions.Items.Length!=2)
+            throw new Exception("Bulk selection differs from the eligible count");
+        sessions=null;Draw();
+    }
+    void MeasureRefresh(FrameworkElement visual){
+        var previous=rows.ToArray();
+        RenderAccount(1);visual.UpdateLayout();
+        if(rows[1]==previous[1]||rows.Where((row,i)=>i!=1&&row!=previous[i]).Any())
+            throw new Exception("A single meter update replaced unrelated dashboard rows");
+        var timer=Stopwatch.StartNew();
+        for(int i=0;i<10;i++){Draw();visual.UpdateLayout();}
+        double full=timer.Elapsed.TotalMilliseconds;
+        timer.Restart();
+        for(int i=0;i<10;i++){RenderAccount(1);visual.UpdateLayout();}
+        Console.WriteLine("10 updates with seven accounts | full {0:N1} ms | one row {1:N1} ms",full,timer.Elapsed.TotalMilliseconds);
+    }
     public void Measure(Account[] accounts,bool options=false){
         cards=accounts;board=new Board{LocalTimes=options,ShowResets=options};
         if(accounts.Length==4){
@@ -34,11 +75,13 @@ partial class Desk {
             visual.Arrange(new Rect(0,0,Width-16,Height-40));visual.UpdateLayout();
             if(FindViewer(dashboardList).ScrollableHeight>0)throw new Exception("Status obscures last account");
             Status("");
+            MeasureRefresh(visual);
         }
         if(accounts.Length==4 && !board.LocalTimes){
             Status("");
             SavePreview(popup,quick.Width,quick.Height,@"..\switcher-quick.png");
             SavePreview(visual,Width-16,Height-40,@"..\switcher-dashboard.png");
+            CheckSessionButtons(visual);
         }
         if(options)SavePreview(popup,quick.Width,quick.Height,@"..\switcher-options.png");
         if(quickRows.Count!=accounts.Length||rows.Count!=accounts.Length)throw new Exception("Rows missing");

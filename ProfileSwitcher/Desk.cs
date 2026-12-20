@@ -37,11 +37,13 @@ partial class Desk : Window {
         Warning="#E5BC7C", Confirmed="#AEC7A7";
     static readonly Dictionary<string,SolidColorBrush> BrushesByColor=new Dictionary<string,SolidColorBrush>();
     readonly TextBlock status=Text("Starting…",12,Quiet);
-    readonly Button stop, settings, add, reconnect, startAll;
+    readonly Button stop, settings, add, reconnect, startAll, refreshUsage;
     readonly TextBlock shortcut=Text("",12,Quiet);
     readonly ListBox dashboardList;
     ListBox popupList;
     int fittedCount=-1;
+    readonly Dictionary<int,int> rowIndices=new Dictionary<int,int>();
+    bool dashboardDirty;
     readonly FrameworkElement footer;
     readonly ObservableCollection<Func<FrameworkElement>> rows=new ObservableCollection<Func<FrameworkElement>>();
     readonly DispatcherTimer clock=new DispatcherTimer();
@@ -99,7 +101,8 @@ partial class Desk : Window {
           "<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='shell' Property='BorderBrush' Value='#6B7484'/></Trigger>"+
           "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='shell' Property='BorderBrush' Value='#B5CEFC'/></Trigger>"+
           "<Trigger Property='IsPressed' Value='True'><Setter TargetName='shell' Property='Opacity' Value='.75'/></Trigger>"+
-          "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='shell' Property='Opacity' Value='.38'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+          "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='shell' Property='Opacity' Value='.38'/></Trigger>"+
+          "<Trigger Property='Tag' Value='paused'><Setter TargetName='shell' Property='Opacity' Value='.85'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
         var b=new Button{Content=label,Template=buttonTemplate,FontSize=13,FontWeight=FontWeights.SemiBold,
           Foreground=Color(primary?AccentInk:silent?Quiet:TextColor),Background=primary?Color(Accent):silent?Brushes.Transparent:Color("#30302B"),
           Padding=new Thickness(12,7,12,7),MinHeight=32,VerticalAlignment=VerticalAlignment.Center,Cursor=Cursors.Hand};
@@ -127,8 +130,14 @@ partial class Desk : Window {
         settings.FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
         settings.FontSize=17;settings.FontWeight=FontWeights.Normal;settings.ToolTip="Settings";
         AutomationProperties.SetName(settings,"Settings");
+        refreshUsage=Button("\uE72C",RefreshNow,false,true);
+        refreshUsage.FontFamily=settings.FontFamily;refreshUsage.FontSize=15;
+        refreshUsage.FontWeight=FontWeights.Normal;
+        refreshUsage.ToolTip="Refresh usage (F5)";
+        ToolTipService.SetShowOnDisabled(refreshUsage,true);
+        AutomationProperties.SetName(refreshUsage,"Refresh usage");
         stop=Button("Cancel",CancelSwitch);stop.Visibility=Visibility.Collapsed;
-        var header=Pair(Text("Switch accounts",21,TextColor,true),Row(shortcut,Gutter(9),settings));
+        var header=Pair(Text("Switch accounts",21,TextColor,true),Row(shortcut,Gutter(9),refreshUsage,settings));
         var top=Stack(header,Space(10),ColumnHeader(false),Line());
         DockPanel.SetDock(top,Dock.Top);content.Children.Add(top);
         footer=Stack(Line(),Space(6),Pair(status,stop));DockPanel.SetDock(footer,Dock.Bottom);content.Children.Add(footer);
@@ -136,7 +145,7 @@ partial class Desk : Window {
         add.HorizontalAlignment=HorizontalAlignment.Left;
         reconnect=Button("",()=>PendingAccounts(this),false,true);
         reconnect.Visibility=Visibility.Collapsed;
-        startAll=Button("Start all sessions",()=>StartSessions(cards),true);
+        startAll=Button("Start all sessions",()=>StartSessions(null),true);
         ToolTipService.SetShowOnDisabled(startAll,true);
         var bottom=Stack(Space(6),Pair(Row(add,reconnect),startAll));
         DockPanel.SetDock(bottom,Dock.Bottom);content.Children.Add(bottom);
@@ -159,6 +168,9 @@ partial class Desk : Window {
             e.Handled=true;
         };
         owner.PreviewKeyDown+=(sender,e)=>{
+            if(e.Key==Key.F5&&Keyboard.Modifiers==ModifierKeys.None){
+                e.Handled=true;if(!e.IsRepeat)RefreshNow();return;
+            }
             if(list.Items.Count==0)return;
             if(e.Key==Key.Home||e.Key==Key.End){
                 list.ScrollIntoView(list.Items[e.Key==Key.Home?0:list.Items.Count-1]);e.Handled=true;
@@ -266,6 +278,7 @@ partial class Desk : Window {
         for(int i=refs.Count-1;i>=0;i--){
             var count=refs[i].Target as TextBlock;
             if(count==null){refs.RemoveAt(i);continue;}
+            if(!count.IsLoaded)continue;
             string label=ResetIn(((Meter)count.Tag).Reset,now);
             if(label!=count.Text)count.Text=label;
         }
@@ -277,7 +290,7 @@ partial class Desk : Window {
         bool active=state=="Active";
         string name=NameFor(a);
         string plan=String.IsNullOrEmpty(a.Plan)?"":Char.ToUpperInvariant(a.Plan[0])+a.Plan.Substring(1);
-        string label=String.Join("  ·  ",new[]{plan,state,compact?"":Board.TurnEvidence(s,Data.Now),board.ShowResets&&a.Passes!="\u2014"?a.Passes+(a.Passes=="1"?" reset":" resets"):""}.Where(x=>x!=""));
+        string label=String.Join("  ·  ",new[]{plan,state,board.ShowResets&&a.Passes!="\u2014"?a.Passes+(a.Passes=="1"?" reset":" resets"):""}.Where(x=>x!=""));
         var display=Text(name,compact?13:15,TextColor,true);
         display.ToolTip=a.Name;
         var info=Text(label,11,active?Confirmed:state=="Client issue"||state=="Sign-in needed"?Warning:Quiet);
@@ -304,14 +317,8 @@ partial class Desk : Window {
         if(compact)action.FontSize=12;
         UIElement actions=action;
         if(!compact){
-            bool eligible=CanStart(a);
-            var start=Button("Start session",()=>StartSessions(new[]{a}),false,!eligible);
-            start.Margin=new Thickness(0,0,5,0);
-            start.FontSize=12;start.Padding=new Thickness(7,6,7,6);
+            var start=SessionButton(a);
             action.Width=70;
-            start.IsEnabled=eligible;
-            start.ToolTip=start.IsEnabled?"Uses one minimal request to start a five-hour window.":SessionStartStatus(a);
-            ToolTipService.SetShowOnDisabled(start,true);
             actions=Pair(start,action);
         }
         var body=Columns(nameRow,MeterCell(a.Short,fresh,compact),MeterCell(a.Week,fresh,compact),actions,compact);
@@ -321,8 +328,10 @@ partial class Desk : Window {
     int[] SortedSlots(){return cards.OrderBy(a=>a.Slot==0?0:1).ThenBy(a=>board.Rank(a)).ThenBy(a=>a.Slot).Select(a=>a.Slot).ToArray();}
     void UpdateRows(ObservableCollection<Func<FrameworkElement>> target,bool compact){
         var bySlot=cards.ToDictionary(a=>a.Slot);
+        if(!compact)rowIndices.Clear();
         int index=0;
         foreach(int slot in SortedSlots()){
+            if(!compact)rowIndices[slot]=index;
             Account account=bySlot[slot];
             Func<FrameworkElement> render=()=>AccountRow(account,compact);
             if(index<target.Count)target[index]=render;else target.Add(render);
@@ -331,21 +340,41 @@ partial class Desk : Window {
         while(target.Count>index)target.RemoveAt(target.Count-1);
     }
     double RowHeight(bool compact){return compact?(cards.Length>8?50:56):(cards.Length>7?56:64);}
+    // Keep unrelated row controls, keyboard focus and hover state intact.
+    void RenderAccount(int slot){
+        int index;
+        int current=Array.FindIndex(cards,a=>a.Slot==slot);
+        var updated=board.State(Board.Key(slot)).Last;
+        if(current<0||updated==null||cards[current].Key!=updated.Key||cards[current].Name!=updated.Name||
+            !rowIndices.TryGetValue(slot,out index)||index>=rows.Count){
+            Render();return;
+        }
+        cards[current]=updated;
+        renderSerial++;
+        if(!initialized||IsVisible){
+            rows[index]=()=>AccountRow(updated,false);
+            UpdateSessionTotal();
+        }else dashboardDirty=true;
+        if(quick!=null&&quick.IsVisible){
+            if(index<quickRows.Count&&quickRendered==renderSerial-1){
+                quickRows[index]=()=>AccountRow(updated,true);
+                quickRendered=renderSerial;
+            }else FillQuick();
+        }
+    }
     void Draw(){
+        dashboardDirty=false;
         shortcut.Text="Quick view    Ctrl + Alt + "+board.Shortcut;
         reconnect.Visibility=board.ToConnect.Count>0?Visibility.Visible:Visibility.Collapsed;
         reconnect.Content="Finish sign-in ("+board.ToConnect.Count+")";
         reconnect.IsEnabled=!working&&queued==null;
         add.IsEnabled=!working&&queued==null;
-        int ready=cards.Where(CanStart).Select(a=>a.Key).Distinct().Count();
-        startAll.IsEnabled=ready>0;
-        startAll.Content=ready>0?"Start all sessions ("+ready+")":"Start all sessions";
-        startAll.ToolTip=ready>0?"One short Codex request per eligible account. Uses regular allowance.":
-            "No eligible accounts right now. Hover over Start session for details.";
+        UpdateSessionTotal();
         FitAccounts();
         renderSerial++;timers.Clear();
         UpdateRows(rows,false);
-        settings.IsEnabled=!working;
+        settings.IsEnabled=!working&&queued==null;
+        UpdateRefreshButton();
         if(quick!=null&&quick.IsVisible)FillQuick();
     }
     void FitAccounts(){
@@ -366,44 +395,6 @@ partial class Desk : Window {
             quick.Width=Math.Min(area.Width-24,board.LocalTimes||board.FullEmail?622:548);
             quick.Left=area.Right-quick.Width-12;quick.Top=area.Bottom-quick.Height-12;
         }
-    }
-    bool CanStart(Account a){
-        return !working&&queued==null&&board.Pending==""&&Board.Fresh(board.For(a),Data.Now)
-            && Data.Now-board.For(a).SessionStartAttempt>=120 && Service.CanStartSession(a,Data.Now);
-    }
-    string SessionStartStatus(Account a){
-        if(working||queued!=null)return "Another operation is running.";
-        if(board.Pending!="")return "Waiting for the desktop account check.";
-        var state=board.For(a);
-        if(state.Issue!="")return state.Issue;
-        if(!Board.Fresh(state,Data.Now))return "Waiting for a fresh usage reading.";
-        if(!a.IdentityReady)return Client.Unsupported;
-        if(Data.Now-board.For(a).SessionStartAttempt<120)return "A session request was recently attempted. Wait for the meter to refresh.";
-        if(a.Allowed==null||a.Week.Remaining==null)return "Waiting for confirmed ordinary allowance.";
-        if(a.Allowed==false||a.Week.Remaining<=0)return "No ordinary weekly allowance available.";
-        return "The five-hour window is already running or unavailable.";
-    }
-    void StartSessions(IEnumerable<Account> selected){
-        var candidates=selected.Where(CanStart).GroupBy(a=>a.Key).Select(g=>g.First()).ToArray();
-        if(candidates.Length==0){Status("No ready five-hour windows. Refresh or wait for reset.");return;}
-        int started=0,skipped=selected.Count()-candidates.Length,failed=0;
-        var failures=new List<string>();
-        Work("Starting "+candidates.Length+" session(s)…",ct=>{
-            foreach(var account in candidates){
-                ct.ThrowIfCancellationRequested();
-                Progress("Starting "+account.Name+"…");
-                try{
-                    Dispatcher.Invoke(new Action(()=>{board.State(Board.Key(account.Slot)).SessionStartAttempt=Data.Now;Save();}));
-                    if(svc.StartSession(account,ct)){
-                        started++;
-                        Dispatcher.Invoke(new Action(()=>{board.For(account).TurnCompleted=Data.Now;}));
-                    }else skipped++;
-                }catch(OperationCanceledException){throw;}
-                catch(Exception e){failed++;failures.Add(account.Name+": "+Data.Note(e));}
-                finally{Dispatcher.Invoke(new Action(()=>{board.State(Board.Key(account.Slot)).Next=0;}));}
-            }
-        },"",true,()=>started+" turns completed, "+skipped+" skipped, "+failed+" failed."
-            +(failures.Count==0?"":" "+String.Join(" | ",failures)));
     }
     bool CanSwitch(Account a){
         if(working||queued!=null||a.Slot<=0||!a.Known||!a.Present||cards.Length==0||!cards[0].Known||!cards[0].Present)return false;
@@ -452,6 +443,8 @@ partial class Desk : Window {
         if(!String.IsNullOrEmpty(a.PassDetails))stack.Children.Add(Para(a.PassDetails));
         if(!String.IsNullOrEmpty(a.Other))stack.Children.Add(Para(a.Other));
         if(!String.IsNullOrEmpty(state.Stats))stack.Children.Add(Para(state.Stats));
+        string evidence=Board.TurnEvidence(state,Data.Now);
+        if(evidence!="")stack.Children.Add(Para(evidence,12));
         if(state.Issue!="")stack.Children.Add(Para(state.Issue,12,Warning));
         else if(!String.IsNullOrEmpty(a.Problem))stack.Children.Add(Para(a.Problem,12,Warning));
         stack.Children.Add(Space(10));stack.Children.Add(Pair(Stack(Text("Display name",12,Quiet),Space(4),alias),
@@ -528,13 +521,15 @@ partial class Desk : Window {
         Closed+=delegate{if(registered)UnregisterHotKey(handle,HotkeyId);tray.Dispose();};
     }
     void Dashboard(){
-        if(quick!=null)quick.Hide();Show();if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;Activate();
+        if(quick!=null)quick.Hide();
+        if(dashboardDirty)Render();
+        Show();if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;Activate();
     }
     void Toggle(){
         if(working||queued!=null){Dashboard();return;}
         if(quick==null)BuildQuick();
         if(quick.IsVisible){quick.Hide();return;}
-        Render();FillQuick();
+        FillQuick();
         quick.Show();quick.Activate();OnFocus();
     }
     void BuildQuick(){

@@ -40,16 +40,39 @@ partial class Desk {
     void OnFocus(){
         if(!initialized||working||stopping)return;
         long now=Data.Now;
+        if(dashboardDirty&&IsVisible)Render();
         if(now-focusAt>=3){
             focusAt=now;
-            var active=board.State(Board.Key(0));
-            if(active.Failures==0&&now-active.Attempt>=3)active.Next=0;
+            board.FocusReadings(slots,now);
         }
         Pulse();
     }
+    long refreshAgain;
+    bool ManualReadPending(){
+        return refreshAgain>0&&slots.Any(i=>board.State(Board.Key(i)).Next==0);
+    }
+    void RefreshNow(){
+        long now=Data.Now;
+        if(!initialized||working||queued!=null||stopping||now<refreshAgain||now<nextService||ManualReadPending())return;
+        board.FocusReadings(slots,now,true);
+        refreshAgain=now+10;
+        UpdateRefreshButton();Refresh();
+    }
+    void UpdateRefreshButton(){
+        bool busy=working||queued!=null;
+        long now=Data.Now;
+        bool pending=ManualReadPending()&&now>=nextService;
+        if(!pending&&now>=refreshAgain)refreshAgain=0;
+        refreshUsage.IsEnabled=!busy&&!pending&&now>=refreshAgain&&now>=nextService;
+        refreshUsage.ToolTip=busy?"Another operation is running.":pending?"Refreshing usage…":
+            now<nextService?"Waiting to retry the Codex client.":now<refreshAgain?"Please wait before refreshing again.":"Refresh usage (F5)";
+    }
     void Discover(){
         long now=Data.Now;
-        if(lastScan>now+10){foreach(var state in board.Items.Values){state.Verified=false;state.Next=0;state.Attempt=0;}}
+        if(lastScan>now+10){
+            focusAt=nextService=refreshAgain=0;
+            foreach(var state in board.Items.Values){state.Verified=false;state.Next=0;state.Attempt=0;}
+        }
         lastScan=now;
         var currentSlots=Paths.Slots();
         bool invalidate=!currentSlots.SequenceEqual(slots);
@@ -67,14 +90,23 @@ partial class Desk {
         if(invalidate)Render();
     }
     void Pulse(){
-        if(!initialized||stopping||working||queued!=null)return;
+        if(!initialized||stopping)return;
         long now=Data.Now;
-        if(now-lastScan>=4||now<lastScan)Discover();
+        bool busy=working||queued!=null;
+        if(!busy){
+            if(now-lastScan>=4||now<lastScan)Discover();
+            if(sessions!=null&&sessions.HideAt<=now){
+                sessions=null;Render();
+                if(now>=keepStatusUntil)Status("");
+            }
+        }
         if(IsVisible||(quick!=null&&quick.IsVisible)){
-            if(board.Items.Values.Any(s=>Board.Fresh(s,renderAt)!=Board.Fresh(s,now)
-                ||(s.SessionStartAttempt>0&&renderAt<s.SessionStartAttempt+120&&now>=s.SessionStartAttempt+120)
-                ||(s.TurnCompleted>0&&renderAt<s.TurnCompleted+120&&now>=s.TurnCompleted+120)))Render();
-            else{TickMeters(timers,now);TickMeters(quickTimers,now);}
+            if(!busy&&board.Items.Values.Any(s=>Board.Fresh(s,renderAt)!=Board.Fresh(s,now)
+                ||(s.SessionStartAttempt>0&&renderAt<s.SessionStartAttempt+120&&now>=s.SessionStartAttempt+120)))Render();
+            if(!busy)renderAt=now;
+            UpdateRefreshButton();
+            if(IsVisible)TickMeters(timers,now);
+            if(quick!=null&&quick.IsVisible)TickMeters(quickTimers,now);
         }
         Refresh();
     }
@@ -96,8 +128,7 @@ partial class Desk {
         var now=Data.Now;
         bool focused=Focused;
         bool releaseReader=!focused&&svc!=null&&svc.HasVisibleUsageReader;
-        var due=now<nextService?new int[0]:slots.Where(s=>board.State(Board.Key(s)).Next<=now)
-            .OrderBy(s=>s==0?0:1).ThenBy(s=>board.State(Board.Key(s)).Attempt).ToArray();
+        var due=now<nextService?new int[0]:board.DueReadings(slots,now).ToArray();
         if(!releaseReader&&due.Length==0)return;
         polling=true;pollStop=new CancellationTokenSource();var token=pollStop.Token;
         bool changed=false;
@@ -106,11 +137,15 @@ partial class Desk {
             token.ThrowIfCancellationRequested();
             if(due.Length==0)return;
             if(svc==null||!File.Exists(svc.Exe))svc=await Task.Run(()=>new Service(),token);
-            foreach(int slot in due.Take(3)){
+            foreach(int slot in due){
+                // Do not let a stale background batch delay a newly focused account.
+                if(slot!=0&&Focused&&due[0]!=0&&board.State(Board.Key(0)).Next<=Data.Now)break;
                 token.ThrowIfCancellationRequested();
                 var state=board.State(Board.Key(slot));
                 long before=Board.Changed(slot);
                 bool stats=state.LastStats<Data.Now-21600;
+                // Re-evaluate focus after each asynchronous read.
+                focused=Focused;
                 var value=await Task.Run(()=>svc.Read(slot,token,true,stats,focused),token);
                 token.ThrowIfCancellationRequested();
                 long after=Board.Changed(slot);
@@ -118,9 +153,13 @@ partial class Desk {
                 if(before!=after){
                     var proof=await Task.Run(()=>svc.Read(slot,token,false),token);
                     if(!proof.Known||proof.Key!=value.Key||Board.Changed(slot)!=after){
-                        Board.RecheckIdentity(state,after);continue;
+                        Board.RecheckIdentity(state,after);Render();continue;
                     }
                 }
+                var old=state.Last;
+                bool oldCanSwitch=old!=null&&CanRecheck(old);
+                int priorPending=board.ToConnect.Count;
+                string priorTarget=board.Pending;
                 Accept(slot,value,after);
                 if(value.Loaded&&value.TokenReport!=""){state.Stats=value.TokenReport;state.LastStats=Data.Now;}
                 if(slot==0&&board.Pending==value.Key&&value.IdentityReady&&WindowCheck.Find()!=IntPtr.Zero){
@@ -129,7 +168,10 @@ partial class Desk {
                     int evidence=await Task.Run(()=>WindowCheck.IdentityEvidence(value.Name,board.Former),token);
                     if(evidence>0){board.Pending="";board.Former="";}
                 }
-                changed=true;Render();
+                changed=true;
+                if(priorPending!=board.ToConnect.Count||priorTarget!=board.Pending||
+                   (slot==0&&(old==null||old.Present!=value.Present||oldCanSwitch!=CanRecheck(value))))Render();
+                else RenderAccount(slot);
                 if(slot==0&&Data.Now>=keepStatusUntil)
                     Status(value.Loaded?"":board.State(Board.Key(0)).Issue,!value.Loaded);
             }
@@ -143,13 +185,15 @@ partial class Desk {
     }
     void CancelSwitch(){
         if(operation!=null&&!inCommit)operation.Cancel();
-        else if(queued!=null){queued=null;stop.Visibility=Visibility.Collapsed;Status("Cancelled");}
+        else if(queued!=null){queued=null;sessions=null;stop.Visibility=Visibility.Collapsed;Status("Cancelled");Render();}
     }
-    async void Work(string label,Action<CancellationToken> action,string done,bool cancel=true,Func<string> summary=null){
+    async void Work(string label,Action<CancellationToken> action,string done,bool cancel=true,SessionBatch batch=null){
         if(working||stopping||queued!=null)return;
-        if(OldUtility()){Status("Quit the older Account Desk before changing accounts.",true);return;}
+        if(OldUtility()){sessions=null;Status("Quit the older Account Desk before changing accounts.",true);Render();return;}
+        sessions=batch;
         if(polling){
-            queued=()=>Work(label,action,done,cancel,summary);Status(label);stop.Visibility=Visibility.Visible;
+            queued=()=>Work(label,action,done,cancel,batch);
+            stop.IsEnabled=cancel;stop.Visibility=Visibility.Visible;Status(label);Render();
             pollStop.Cancel();return;
         }
         working=true;inCommit=false;operation=new CancellationTokenSource();var token=operation.Token;
@@ -158,10 +202,17 @@ partial class Desk {
         try{
             if(svc==null||!File.Exists(svc.Exe))svc=await Task.Run(()=>new Service(),token);
             await Task.Run(()=>{svc.CloseVisibleUsageReader();action(token);},token);
-            Status(summary==null?done:summary());keepStatusUntil=Data.Now+30;
-        }catch(OperationCanceledException){Status("Cancelled");keepStatusUntil=Data.Now+5;}
+            Status(batch==null?done:batch.Summary(),batch!=null&&batch.Items.Any(x=>x.Step==SessionStep.Failed));
+            keepStatusUntil=Data.Now+(batch==null?30:15);
+            if(batch!=null)batch.HideAt=keepStatusUntil;
+        }catch(OperationCanceledException){
+            int completed=batch==null?0:batch.Items.Count(x=>x.Step==SessionStep.Completed);
+            Status(completed==0?"Cancelled":"Stopped · "+completed+" completed");
+            keepStatusUntil=Data.Now+5;
+        }
         catch(Exception e){Status(Data.Note(e),true);keepStatusUntil=Data.Now+30;}
         finally{
+            if(batch!=null&&batch.HideAt==0)sessions=null;
             working=false;inCommit=false;operation.Dispose();operation=null;stop.Visibility=Visibility.Collapsed;
             Discover();Render();Refresh();
         }

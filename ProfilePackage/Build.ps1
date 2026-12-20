@@ -23,7 +23,7 @@ try {
     } finally { $archive.Dispose() }
     $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
     $setup = Join-Path $staging 'ChatGPT Account Switcher Setup.exe'
-    & "$fx\csc.exe" /nologo /optimize+ /target:winexe /platform:x64 /r:Microsoft.CSharp.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.Core.dll "/resource:$zip,release" "/win32icon:$root\ProfileSwitcher\Desk.ico" "/out:$setup" "$PSScriptRoot\Setup.cs"
+    & "$fx\csc.exe" /nologo /optimize+ /target:winexe /platform:x64 /r:Microsoft.CSharp.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.Core.dll "/resource:$zip,release" "/win32icon:$root\ProfileSwitcher\Desk.ico" "/out:$setup" "$root\ProfileSwitcher\Version.cs" "$PSScriptRoot\Setup.cs"
     if ($LASTEXITCODE) { throw 'Setup build failed.' }
     $test = Start-Process -FilePath $setup -ArgumentList '--check' -WorkingDirectory $staging -WindowStyle Hidden -Wait -PassThru
     if ($test.ExitCode) { throw 'Test installation failed.' }

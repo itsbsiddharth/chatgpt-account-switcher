@@ -47,6 +47,70 @@ static partial class Diagnostics {
         board.Accept(Board.Key(1),saved,true,23,Data.Now);
         Ok(Board.Fresh(board.For(saved),Data.Now)&&board.For(saved).Issue=="","fresh reply clears the client error");
     }
+    static void SessionChecks(){
+        var t=Data.Now;
+        var accounts=Enumerable.Range(0,5).Select(Sim).ToArray();
+        foreach(var a in accounts){a.Checked=t;a.Short=new Meter{Remaining=100};}
+        accounts[3].Key=accounts[0].Key;
+        accounts[4].Allowed=false;
+        Func<Account,bool> ready=a=>Service.CanStartSession(a,t);
+        var selection=new SessionBatch(accounts[1],accounts,ready,a=>a.Name);
+        var calls=new List<int>();
+        Action<SessionItem,SessionStep,string> update=(item,step,error)=>{item.Step=step;item.Error=error;};
+        selection.Run((a,ct)=>{calls.Add(a.Slot);return true;},CancellationToken.None,update);
+        Ok(!selection.Bulk&&calls.SequenceEqual(new[]{1})&&selection.For(accounts[0])==null,"one row sends exactly one request");
+        Ok(selection.For(accounts[1]).Step==SessionStep.Completed&&selection.Summary().Contains("Request completed"),"selected row result");
+        Ok(selection.For(new Account{Slot=1,Key="other"})==null,"replacement account never inherits progress");
+        Ok(new SessionBatch(accounts[4],accounts,ready,a=>a.Name).Items.Length==0,"ineligible row never falls back to all");
+        var batch=new SessionBatch(null,accounts,ready,a=>a.Name);
+        calls.Clear();
+        batch.Run((a,ct)=>{
+            calls.Add(a.Slot);
+            if(a.Slot==1)throw new IOException();
+            return a.Slot!=0;
+        },CancellationToken.None,update);
+        Ok(batch.Bulk&&calls.SequenceEqual(new[]{0,1,2}),"all selects eligible distinct accounts only");
+        Ok(batch.Items.Select(x=>x.Step).SequenceEqual(new[]{SessionStep.Skipped,SessionStep.Failed,SessionStep.Completed}),
+            "skip and failure isolated from next request");
+        Ok(batch.Summary()=="1 completed · 1 skipped · 1 failed","summary reflects selected rows");
+        using(var cancel=new CancellationTokenSource()){
+            calls.Clear();
+            var stopped=new SessionBatch(null,accounts,ready,a=>a.Name);
+            bool caught=false;
+            try{stopped.Run((a,ct)=>{calls.Add(a.Slot);cancel.Cancel();ct.ThrowIfCancellationRequested();return true;},cancel.Token,update);}
+            catch(OperationCanceledException){caught=true;}
+            Ok(caught&&calls.Count==1&&stopped.Items[0].Step==SessionStep.Cancelled,"stop cancels the queue");
+            try{stopped.Run((a,ct)=>{calls.Add(a.Slot);return true;},cancel.Token,update);}catch(OperationCanceledException){}
+            Ok(calls.Count==1,"cancelled before dispatch");
+        }
+        var b=new Board();var ids=new[]{0,1,2,3,4};
+        foreach(var a in accounts)b.Accept(Board.Key(a.Slot),a,false,1,t);
+        b.FocusReadings(ids,t+2);
+        Ok(!b.DueReadings(ids,t+2).Any(),"focus bounce coalesced");
+        Ok(b.For(accounts[0]).Next==t+5&&b.For(accounts[1]).Next==t+120,"recent tray readings adopt focused intervals");
+        b.FocusReadings(ids,t+3);
+        Ok(b.DueReadings(ids,t+3).SequenceEqual(new[]{0}),"active refresh on focus");
+        b.FocusReadings(ids,t+9,true);
+        Ok(b.For(accounts[1]).Next>t+9,"manual refresh coalesces very recent parked readings");
+        b.FocusReadings(ids,t+10,true);
+        Ok(b.For(accounts[1]).Next==0,"manual refresh requests older parked readings immediately");
+        b.Fail(b.For(accounts[1]),"offline",t+50);
+        b.FocusReadings(ids,t+60);
+        Ok(b.For(accounts[1]).Next==t+80&&b.For(accounts[2]).Next==0,"older inactive readings refreshed, backoff retained");
+        var state=b.For(accounts[4]);state.TurnCompleted=t+60;
+        Ok(b.DueReadings(ids,t+60).SequenceEqual(new[]{0,4,2}),"prioritize active and completed request then oldest");
+        var checkedAgain=Sim(4);checkedAgain.Checked=t+60;checkedAgain.Short=new Meter{Remaining=100};
+        b.Accept(Board.Key(4),checkedAgain,true,1,t+60);
+        Ok(state.Next==t+72,"single bounded follow-up on unchanged reading");
+        checkedAgain.Checked=t+72;
+        b.Accept(Board.Key(4),checkedAgain,true,1,t+72);
+        Ok(state.Next==t+192,"resume normal interval after follow-up");
+        state.TurnCompleted=t+200;checkedAgain.Checked=t+202;checkedAgain.Short.Reset=t+18190;
+        b.Accept(Board.Key(4),checkedAgain,true,1,t+202);
+        Ok(state.Next==t+322,"no redundant follow-up for a running countdown");
+        b.Fail(state,"offline",t+203);b.FocusReadings(ids,t+220,true);
+        Ok(state.Next==t+233,"manual refresh respects failure backoff");
+    }
     static void Fixture(){
         string tmp=Path.GetFullPath(Path.Combine("..","fixture-"+Guid.NewGuid().ToString("N")));
         Paths.Root=Path.Combine(tmp,"profiles");Paths.Default=Path.Combine(tmp,"default");
@@ -99,11 +163,15 @@ static partial class Diagnostics {
         var t=Data.Now;
         var observed=new ProviderState{Last=ready,Verified=true,TurnCompleted=t};
         ready.Checked=t;
-        Ok(Board.TurnEvidence(observed,t)=="Checking usage","no pre-turn proof");
+        Ok(Board.TurnEvidence(observed,t).Contains("Waiting for fresh usage"),"no pre-turn proof");
         ready.Checked=t+1;
-        Ok(Board.TurnEvidence(observed,t+1)=="Window unconfirmed","unchanged meter");
+        Ok(Board.TurnEvidence(observed,t+1).Contains("No usage change"),"unchanged meter");
+        ready.Short.Reset=t+18001;
+        Ok(Board.TurnEvidence(observed,t+1).Contains("No usage change"),"full placeholder does not confirm a reset");
+        ready.Short.Reset=t+17920;
+        Ok(Board.TurnEvidence(observed,t+1).Contains("reports a reset at"),"100 percent can have a running reset");
         ready.Short.Remaining=99;ready.Short.Reset=t+17990;
-        Ok(Board.TurnEvidence(observed,t+1)=="Usage observed","usage confirmed");
+        Ok(Board.TurnEvidence(observed,t+1).Contains("Usage recorded"),"usage confirmed");
         Ok(Board.TurnEvidence(observed,t+120)=="","temporary evidence expires");
         Board.Clear(observed);
         Ok(observed.TurnCompleted==0,"identity clears evidence");
@@ -127,7 +195,7 @@ static partial class Diagnostics {
         try{
             var process=System.Diagnostics.Process.GetCurrentProcess();
             var start=process.TotalProcessorTime;
-            Fixture();Extra();
+            Fixture();SessionChecks();Extra();
             process.Refresh();
             Console.WriteLine("Diagnostics CPU {0:N0} ms, peak working set {1:N1} MiB",
                 (process.TotalProcessorTime-start).TotalMilliseconds,process.PeakWorkingSet64/1048576.0);

@@ -8,7 +8,7 @@ Switch between ChatGPT and Codex accounts on Windows. Press **Ctrl + Alt + U** t
 
 Windows 10 or 11 x64 · Requires the Microsoft Store **OpenAI.Codex** desktop package and a file-based ChatGPT sign-in. Independent beta, unaffiliated with OpenAI.
 
-> The v0.1.1 downloads predate the Codex client and quit fixes, PC transfer and reset alerts. To use these changes now, [build from source](#build-from-source).
+**Updating from v0.1.1?** Quit the switcher from its tray menu, then run the [v0.1.2 installer](https://github.com/itsbsiddharth/chatgpt-account-switcher/releases/tag/v0.1.2) or replace your portable EXE. Your saved profiles stay on this PC. Existing accounts need no import.
 
 ![Quick view showing four example accounts and their usage](docs/quick-view.png)
 
@@ -17,7 +17,7 @@ Windows 10 or 11 x64 · Requires the Microsoft Store **OpenAI.Codex** desktop pa
 1. Open the ChatGPT/Codex desktop app and sign in to your first account.
 2. Click **Download for Windows x64** above. Open **ChatGPT-Account-Switcher-Setup.exe** from Downloads and click **OK**. Setup installs for your Windows user, adds a Start menu shortcut and opens the dashboard.
 3. Click **+ Add account** below the list. Choose your other account in the OpenAI sign-in page. Repeat for each account you want to keep on this PC.
-4. Save drafts and finish voice sessions and running tasks. Click **Switch** once beside the account you want in the dashboard or Quick view. No quit shortcut is required. This requests a normal ChatGPT quit, changes the default local Codex sign-in and reopens ChatGPT. It also affects Codex terminals that use that sign-in. Check the account in ChatGPT before starting sensitive work.
+4. Save drafts and finish voice sessions and running tasks. Click **Switch** next to an account in the dashboard or Quick view. The switcher asks ChatGPT to quit normally, checks that it closed, changes the default Codex sign-in and reopens ChatGPT. This also affects Codex terminals using that sign-in. Check the account in ChatGPT before starting sensitive work.
 
 Prefer to skip setup? Save the portable EXE somewhere permanent and run it directly. Both versions use the same local profile store. GitHub’s **Code → Download ZIP** contains the source files only.
 
@@ -34,14 +34,23 @@ Get-FileHash .\ChatGPT-Account-Switcher-Setup.exe -Algorithm SHA256
 
 </details>
 
-## Everyday use
+## Dashboard and Quick view
 
 ![Dashboard with example accounts, Switch buttons and Add account](docs/dashboard.png)
 
-- **Ctrl + Alt + U** or a click on the tray icon opens Quick view. Closing the dashboard leaves the app in the tray. Right-click the icon and choose **Quit** to exit.
-- Click an account name in the dashboard for credits, exact reset times and the last usage check. The gear lets you show local times, reset counts and full email addresses or change the shortcut.
-- Percentages show **how much is left**. The active account refreshes about every five seconds while focused. Other accounts refresh less often. Countdown timers tick locally. Offline readings can be stale.
-- For a long list, type the start of a name to bring it into view, or use Home, End, Page Up and Page Down.
+- Click the tray icon or press **Ctrl + Alt + U** for Quick view. **Switch** works in both views. **Open** brings up ChatGPT with the current account. The shortcut is optional.
+- Click a name on the dashboard to change its display name or sort order. Leave the order blank for automatic sorting. Details include reset times, credits, the last usage check and any additional limits Codex reports.
+- Type the beginning of a name to jump to it. Home, End, Page Up and Page Down also work.
+- Use **Settings** (the gear) for the shortcut, Windows startup, full email addresses, local reset times, available reset counts and low-allowance alerts.
+- Closing the dashboard leaves the switcher in the tray. Right-click the tray icon and choose **Quit** to exit.
+
+### Reading usage
+
+Percentages show **how much is left**. The switcher shows the last readings immediately and checks Codex in the background. **Last known** marks a reading that needs another check. **Reset due** means the reported time has passed and the new allowance is still pending.
+
+While either view has focus, the active account normally refreshes about every five seconds and others about every two minutes. Opening a view prioritizes the active account and brings forward checks for other profiles last checked a minute ago or more. The app slows down in the tray, checks near reset times and waits longer after failures. Countdowns update locally every second. Network delays and rounding can affect what you see.
+
+Use the refresh icon on the dashboard or press **F5** in either view for an earlier check. Recent readings are reused and failed checks keep their retry delay. Refreshing usage sends no model requests.
 
 ## Move accounts to another PC
 
@@ -56,13 +65,17 @@ The file carries no passwords, login tokens, chats or usage history. Older `.lay
 
 ## Five-hour sessions
 
-**Start session** requests a short, temporary Codex turn for one account. **Start all sessions** shows how many distinct accounts are ready and processes them one at a time. Hover over a disabled **Start session** for the reason. Each turn consumes ordinary model usage. The cost varies by model. Neither button changes the desktop account or adds allowance.
+On the dashboard, click **Start session** for one account. Only that row shows **Starting…**. Other account changes wait until the request finishes. **Start all sessions** shows the number of eligible accounts and works through them one at a time. **Cancel** stops remaining work. Requests already sent may still count.
 
-The switcher checks identity and usage again before sending a turn. It skips duplicate entries, stale or incompatible profiles, missing or disallowed ordinary usage, exhausted or unknown weekly allowance and attempts within the last two minutes. The five-hour meter must show 100% with no reset, an elapsed reset on recheck, or a reset almost exactly five hours from the reading. That last case can be ambiguous.
+![Example dashboard with a single request in progress on profile2](docs/session-progress.png)
 
-A completed turn does not guarantee a new window. For two minutes the dashboard uses normal refreshes to check the result. **Usage observed** means a later reading showed consumption and a future reset. **Window unconfirmed** means the meter hasn't shown both. Percentages can round to 100%.
+Each start checks the saved identity and allowance again. It sends one short `OK` message in a temporary, read-only Codex thread and asks for an `OK` reply without tools. It uses ordinary model allowance, which varies by model. It leaves the desktop account alone and cannot guarantee when a five-hour window starts or resets.
 
-For automatic alerts, turn on **Settings → Notify when five-hour usage resets** and click **Save**. Clear the checkbox to pause. Alerts use existing readings across accounts and require both increased allowance and a new reset time after the old one passed. They never send prompts. Session starts are manual.
+- **Completed** means Codex reported a successful request. The switcher checks usage again. A small request can leave the display at 100%. Click the account name within two minutes for the latest evidence.
+- **Skipped** means the account no longer qualified when checked. **Failed** means the request could not be confirmed. Hover over the row result for details.
+- Hover over a disabled **Start session** to see why. A start needs a verified profile, a fresh 100% five-hour reading, permission for ordinary usage and weekly allowance left. A running countdown blocks a start. A missing reset or one almost exactly five hours away can indicate an unused window. The bulk action skips duplicate identities. The switcher waits two minutes between attempts for the same identity.
+
+Starts are manual. For automatic **notifications**, enable **Settings → Notify when five-hour usage resets** and click **Save**. An alert requires both a higher allowance and a new reset time after the previous one passed. Turn the option off to pause. Alerts use existing readings and send no prompts.
 
 ## If switching stops
 
@@ -89,7 +102,7 @@ Run in PowerShell from the repository root on Windows with the .NET Framework 4.
 .\ProfilePackage\Build.ps1
 ~~~
 
-The portable app is in `ProfileSwitcher` and the installer is in `dist`. To run the offline checks and disposable switching lab:
+The portable app is in `ProfileSwitcher` and the installer is in `dist`. Run the offline checks and disposable switching lab with the following commands.
 
 ~~~powershell
 Push-Location .\ProfileSwitcher
