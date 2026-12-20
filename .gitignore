@@ -16,3 +16,11 @@ switcher-*.png
 /dist/
 /setup-build-*/
 /.local-archive/
+
+# Local credentials, profile exports, and private backups
+auth.*.json
+*.accounts.json
+*.layout.json
+AuthBackups*/
+AccountDesk/
+.codex/

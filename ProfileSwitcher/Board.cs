@@ -14,7 +14,8 @@ class PointSample {
  public long Time; public int? Five,Week;
 }
 class ProviderState {
- public Account Last;public string Issue="",Display="",Detail="",Stats=""; public long LastStats,Next,Stamp,Attempt;public int Failures;public bool Verified;
+ public Account Last;public string Issue="",Display="",Detail="",Stats=""; public long LastStats,Next,Stamp,Attempt,SessionStartAttempt;public int Failures;public bool Verified;
+ public long TurnCompleted;
  public List<PointSample> Trend=new List<PointSample>();
 }
 class Board {
@@ -22,7 +23,7 @@ class Board {
  public Dictionary<string,string> Labels=new Dictionary<string,string>();
  public Dictionary<string,string> ToConnect=new Dictionary<string,string>();
  public Dictionary<string,int> Order=new Dictionary<string,int>();
- public string Shortcut="U"; public bool Notifications=true,FullEmail=false,ShowResets=false,LocalTimes=false;
+ public string Shortcut="U"; public bool ResetAlerts, Notifications=true,FullEmail=false,ShowResets=false,LocalTimes=false;
  public int Threshold=15;
  public string Pending="",Former="";
  public static string FileName{get{return Path.Combine(Paths.Root,"profiles-v4.bin");}}
@@ -80,6 +81,13 @@ class Board {
  public static bool Fresh(ProviderState s,long now){
   return s!=null&&s.Verified&&s.Last!=null&&s.Last.Loaded&&s.Issue==""&&s.Last.Checked<=now+10&&now-s.Last.Checked<=900&&!Due(s.Last.Short,now)&&!Due(s.Last.Week,now);
  }
+ // A finished turn alone does not establish that a quota window started.
+ public static string TurnEvidence(ProviderState s,long now){
+  if(s.TurnCompleted<=0||now<s.TurnCompleted||now-s.TurnCompleted>=120)return "";
+  if(!Fresh(s,now)||s.Last.Checked<=s.TurnCompleted)return "Checking usage";
+  var m=s.Last.Short;
+  return m.Remaining<100&&m.Reset>now?"Usage observed":"Window unconfirmed";
+ }
  public static long NextSuccess(Account a,bool visible,long now){
   long delay=a.Slot==0?(visible?5:50):(visible?120:360);
   foreach(var m in new[]{a.Short,a.Week}){
@@ -98,6 +106,7 @@ class Board {
   s.Issue=error;s.Verified=false;s.Attempt=now;s.Failures=Math.Min(9,s.Failures+1);s.Next=now+Delay(s.Failures);
  }
  public static void Clear(ProviderState s){
+  s.TurnCompleted=s.SessionStartAttempt=0;
   s.Verified=false;s.Last=null;s.Failures=0;s.Next=0;s.Attempt=0;s.Trend.Clear();s.Issue="";s.Stats="";s.LastStats=0;
  }
  public static void RecheckIdentity(ProviderState s,long newStamp){
@@ -121,7 +130,7 @@ class Board {
   if(old!=null && a.Checked<old.Checked && old.Checked<=now+10)return "";
   string note="";
   if(old!=null&&old.Loaded&&old.Key==a.Key&&old.Checked<a.Checked&&now-old.Checked<86400){
-   var x=Transition(old.Short,a.Short,Threshold,Notifications,false,a.Checked);
+   var x=Transition(old.Short,a.Short,Threshold,Notifications,ResetAlerts,a.Checked);
    var y=Transition(old.Week,a.Week,Threshold,Notifications,false,a.Checked);
    if(x!="")note="5-hour · "+x;
    if(y!="")note+=(note!=""?"   /   ":"")+"Weekly · "+y;

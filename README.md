@@ -8,6 +8,8 @@ Switch between ChatGPT and Codex accounts on Windows. Press **Ctrl + Alt + U** t
 
 Windows 10 or 11 x64 · Requires the Microsoft Store **OpenAI.Codex** desktop package and a file-based ChatGPT sign-in. Independent beta, unaffiliated with OpenAI.
 
+> The v0.1.1 downloads predate the quit fix, PC transfer and reset alerts. To use these changes now, [build from source](#build-from-source).
+
 ![Quick view showing four example accounts and their usage](docs/quick-view.png)
 
 ## Get started
@@ -15,7 +17,7 @@ Windows 10 or 11 x64 · Requires the Microsoft Store **OpenAI.Codex** desktop pa
 1. Open the ChatGPT/Codex desktop app and sign in to your first account.
 2. Click **Download for Windows x64** above. Open **ChatGPT-Account-Switcher-Setup.exe** from Downloads and click **OK**. Setup installs for your Windows user, adds a Start menu shortcut and opens the dashboard.
 3. Click **+ Add account** below the list. Choose your other account in the OpenAI sign-in page. Repeat for each account you want to keep on this PC.
-4. **Save drafts and finish running tasks first.** Click **Switch** once. This requests a normal ChatGPT quit, changes the default local Codex sign-in and reopens ChatGPT. It also affects Codex terminals that use that sign-in. Check the account in ChatGPT before starting sensitive work.
+4. Save drafts and finish voice sessions and running tasks. Click **Switch** once beside the account you want in the dashboard or Quick view. No quit shortcut is required. This requests a normal ChatGPT quit, changes the default local Codex sign-in and reopens ChatGPT. It also affects Codex terminals that use that sign-in. Check the account in ChatGPT before starting sensitive work.
 
 Prefer to skip setup? Save the portable EXE somewhere permanent and run it directly. Both versions use the same local profile store. GitHub’s **Code → Download ZIP** contains the source files only.
 
@@ -41,9 +43,9 @@ Get-FileHash .\ChatGPT-Account-Switcher-Setup.exe -Algorithm SHA256
 - Percentages show **how much is left**. The active account refreshes about every five seconds while focused. Other accounts refresh less often. Countdown timers tick locally. Offline readings can be stale.
 - For a long list, type the start of a name to bring it into view, or use Home, End, Page Up and Page Down.
 
-## Move accounts to another PC (local build)
+## Move accounts to another PC
 
-Use the updated build on both PCs. The v0.1.0 downloads above predate this feature.
+Use the updated build on both PCs. Sign in to the desktop app on the new PC first.
 
 1. Open **Settings → Export accounts**, select accounts and click **Save file**.
 2. Move `profiles.accounts.json` privately to the new PC. It contains email addresses, account fingerprints, display names and order in plain text. Keep it out of public repos and bug reports.
@@ -52,10 +54,20 @@ Use the updated build on both PCs. The v0.1.0 downloads above predate this featu
 
 The file carries no passwords, login tokens, chats or usage history. Older `.layout.json` files still restore names and order.
 
+## Five-hour sessions
+
+**Start session** requests a short, temporary Codex turn for one account. **Start all sessions** checks the dashboard list and processes eligible accounts one at a time. Each turn consumes ordinary model usage. The cost varies by model. Neither button changes the desktop account or adds allowance.
+
+The switcher checks identity and usage again before sending a turn. It skips duplicate entries, stale or incompatible profiles, missing or disallowed ordinary usage, exhausted or unknown weekly allowance and attempts within the last two minutes. The five-hour meter must show 100% with no reset, an elapsed reset on recheck, or a reset almost exactly five hours from the reading. That last case can be ambiguous.
+
+A completed turn does not guarantee a new window. For two minutes the dashboard uses normal refreshes to check the result. **Usage observed** means a later reading showed consumption and a future reset. **Window unconfirmed** means the meter hasn't shown both. Percentages can round to 100%.
+
+For automatic alerts, turn on **Settings → Notify when five-hour usage resets** and click **Save**. Clear the checkbox to pause. Alerts use existing readings across accounts and require both increased allowance and a new reset time after the old one passed. They never send prompts. Session starts are manual.
+
 ## If switching stops
 
 - **No account appears** — Confirm the Store desktop app is installed and signed in. Browser-only sessions, API keys, custom Codex homes and keyring storage are unsupported.
-- **ChatGPT stays open** — Finish any active work, quit ChatGPT from its tray menu and close related Codex terminals or editor sessions. Try again.
+- **ChatGPT stays open** — Check for a dialog or unfinished task. If only the tray remains, use its Quit command. Close independent Codex terminal or editor sessions when safe and retry. The switcher never force-quits ChatGPT.
 - **Sign-in needed** — Use **Sign in** for that profile. If the wrong account appears after a restart, stop and confirm the email in ChatGPT settings.
 
 Desktop updates can affect switching. The app attempts to restore window placement. ChatGPT controls access to projects, history and drafts. See [what was tested](docs/verification.md).
@@ -84,6 +96,8 @@ try {
     .\Diagnostics.exe
     .\Build.ps1 lab
     .\Lab.exe
+    .\Lab.exe /ignored
+    .\Lab.exe /refuse
 } finally { Pop-Location }
 ~~~
 

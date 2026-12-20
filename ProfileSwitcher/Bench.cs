@@ -76,6 +76,14 @@ static partial class Diagnostics {
         Ok(!WindowCheck.Installed(@"C:\Temp\ChatGPT.exe"),"unrelated executables rejected");
         Ok(Blockers.QuitLabel("Quit ChatGPT\tCtrl+Q")&&!Blockers.QuitLabel("Close"),"menu command");
         var cancelled=new CancellationToken(true);
+        int checks=0;
+        Ok(Blockers.ReadyForKeys(()=>true,()=>++checks==1,CancellationToken.None,500)&&checks==2,"modifier released after Quick view");
+        Ok(!Blockers.ReadyForKeys(()=>false,()=>false,CancellationToken.None,0),"foreground denied");
+        Ok(!Blockers.ReadyForKeys(()=>true,()=>true,CancellationToken.None,0),"modifier held");
+        Ok(!Blockers.ReadyForKeys(()=>true,()=>false,cancelled,100),"cancel before input");
+        int polls=0;
+        Blockers.Wait(()=>new Blockers{Desktop=++polls<3},s=>{},CancellationToken.None,1);
+        Ok(polls==3,"wait for actual exit");
         bool caught=false;try{Blockers.Wait(()=>new Blockers{Desktop=true},s=>{},cancelled,0);}catch(OperationCanceledException){caught=true;}
         Ok(caught,"cancel before modifying login");
         var source=new Board();

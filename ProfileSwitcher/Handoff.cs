@@ -41,7 +41,7 @@ static class WindowCheck {
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(IntPtr h,int command);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] internal static extern bool IsIconic(IntPtr h);
     public static bool Installed(string file){
         return Regex.IsMatch(file??"", @"(?i)^[a-z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[0-9.]+_(x64|arm64)__2p2nqsd0c76g0\\app\\(ChatGPT|Codex)\.exe$");
     }

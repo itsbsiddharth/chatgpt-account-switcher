@@ -31,7 +31,7 @@ class Blockers {
     return b;
 #endif
  }
- // One explicit request, made only after confirmation. No global keyboard events.
+ // Match complete menu commands only. Closing a window may leave the tray running.
  public static bool QuitLabel(string label){
     return new[]{"Quit ChatGPT","Quit Codex","Quit","Exit","Exit ChatGPT","Exit Codex"}.Contains((label??"").Split('\t')[0].Replace("&","").Trim(),StringComparer.OrdinalIgnoreCase);
  }
@@ -59,22 +59,34 @@ class Blockers {
     ((InvokePattern)obj).Invoke();return true;
  }
  static int ProcessSession(){using(var process=Process.GetCurrentProcess())return process.SessionId;}
+ // Keep one target for the entire attempt. Opening File first can leave a
+ // modal popup consuming the shortcut, especially with custom desktop menus.
  public static bool RequestQuit(CancellationToken ct){
    try{
     IntPtr window=WindowCheck.Find();
     int pid;
     if(window==IntPtr.Zero||ct.IsCancellationRequested||GetWindowThreadProcessId(window,out pid)==0||!Owned(window,pid))return false;
-    if(RequestMenuQuit(window,pid,ct))return true;
-    if(ct.IsCancellationRequested||!Owned(window,pid))return false;
-    return RequestAccelerator(window,pid,ct);
+    if(!IsWindowEnabled(window))return false;
+    if(RequestAccelerator(window,pid,ct)){
+        // Input delivery is not proof of exit. Allow shutdown to begin, then
+        // try one menu invocation only if the same window is still interactive.
+        for(int i=0;i<8;i++){
+            if(ct.WaitHandle.WaitOne(100)||!IsWindowVisible(window))return true;
+        }
+        if(!ct.IsCancellationRequested&&Owned(window,pid)&&IsWindowEnabled(window)
+           &&WindowCheck.GetForegroundWindow()==window)RequestMenuQuit(window,pid,ct);
+        return true;
+    }
+    return !ct.IsCancellationRequested&&Owned(window,pid)&&IsWindowEnabled(window)&&RequestMenuQuit(window,pid,ct);
    }catch{return false;}
  }
- public static bool RequestShortcut(CancellationToken ct){
-   try{
-     var window=WindowCheck.Find();int pid;
-     return window!=IntPtr.Zero&&GetWindowThreadProcessId(window,out pid)!=0&&
-       Owned(window,pid)&&RequestAccelerator(window,pid,ct);
-   }catch{return false;}
+ internal static bool ReadyForKeys(Func<bool> focused,Func<bool> held,CancellationToken token,int budget){
+    var watch=Stopwatch.StartNew();
+    while(!token.IsCancellationRequested){
+        if(focused()&&!held())return true;
+        if(watch.ElapsedMilliseconds>=budget||token.WaitHandle.WaitOne(25))break;
+    }
+    return false;
  }
  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,uint message,UIntPtr key,IntPtr data);
  [DllImport("user32.dll")] static extern IntPtr GetMenu(IntPtr window);
@@ -132,20 +144,24 @@ class Blockers {
  }
  [DllImport("user32.dll")] static extern uint SendInput(uint count,InputEvent[] input,int size);
  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
  static InputEvent ShortcutKey(ushort key,bool up){
     return new InputEvent{type=1,payload=new InputPayload{key=new KeyInput{virtualKey=key,flags=up?2U:0U}}};
  }
  static bool DeliverForegroundShortcut(IntPtr window,int pid,CancellationToken token){
     if(token.IsCancellationRequested||!Owned(window,pid)||!IsWindowEnabled(window))return false;
-    WindowCheck.ShowWindowAsync(window,9);
+#if LAB
+    if(Lab.IgnoreFirst)return true;
+    if(!Lab.UseKeyboard)return false;
+#endif
+    if(WindowCheck.IsIconic(window))WindowCheck.ShowWindowAsync(window,9);
     WindowCheck.SetForegroundWindow(window);
-    var timer=Stopwatch.StartNew();
-    while(WindowCheck.GetForegroundWindow()!=window && timer.ElapsedMilliseconds<250){
-        if(token.WaitHandle.WaitOne(20))return false;
-    }
-    if(new[]{0x10,0x11,0x12,0x5b,0x5c,0x51}.Any(k=>(GetAsyncKeyState(k)&0x8000)!=0))return false;
-    if(token.IsCancellationRequested||!Owned(window,pid)||WindowCheck.GetForegroundWindow()!=window)return false;
+    Func<bool> focused=()=>WindowCheck.GetForegroundWindow()==window;
+    var modifiers=new[]{0x10,0x11,0x12,0x5b,0x5c,0x51};
+    Func<bool> held=()=>modifiers.Any(k=>(GetAsyncKeyState(k)&0x8000)!=0);
+    if(!ReadyForKeys(focused,held,token,650))return false;
+    if(!Owned(window,pid)||!IsWindowEnabled(window)||token.IsCancellationRequested||held()||!focused())return false;
     var keys=new[]{ShortcutKey(0x11,false),ShortcutKey(0x51,false),ShortcutKey(0x51,true),ShortcutKey(0x11,true)};
     uint submitted=SendInput((uint)keys.Length,keys,Marshal.SizeOf(typeof(InputEvent)));
     if(submitted>0&&submitted<keys.Length){
@@ -192,8 +208,14 @@ class Blockers {
      #if LAB
      if(watch.Elapsed.TotalSeconds>=4)throw new DeskError("The test window did not exit via its Quit command.");
 #endif
-     if(watch.Elapsed.TotalSeconds>=10)throw new DeskError(state.Desktop?"ChatGPT did not quit. Your account is unchanged.":"Close the remaining Codex terminal or editor session to switch.");
+     if(watch.Elapsed.TotalSeconds>=10){
+        if(!state.Desktop)throw new DeskError("Close the remaining Codex terminal or editor session to switch.");
+        throw new DeskError(state.Window
+            ?"ChatGPT stayed open. Check for a dialog or unfinished work. Your account is unchanged."
+            :"ChatGPT is still running in the background. Your account is unchanged.");
+     }
      if(ct.WaitHandle.WaitOne(delay))ct.ThrowIfCancellationRequested();
+     if(watch.ElapsedMilliseconds>=1000)delay=Math.Max(delay,400);
     }
  }
 }

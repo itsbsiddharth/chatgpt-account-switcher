@@ -49,11 +49,54 @@ static partial class Diagnostics {
         Ok(Client.Expired(new Map{{"code",401}})&&!Client.Expired(new Map{{"message","HTTP 4010"}}),"auth codes");
         Blocks(()=>sample.Limits(new Map{{"accountId","demo"},{"rateLimits",new Map{{"limitId","codex"}}}}),"empty windows");
         Ok(Data.Date(long.MaxValue)=="Not reported","malformed timestamp");
+        var ready=Sim(0);ready.Short.Remaining=100;ready.Short.Reset=null;
+        Ok(Service.CanStartSession(ready,Data.Now),"ready session can start");
+        ready.Short.Reset=ready.Checked+18000;
+        Ok(Service.CanStartSession(ready,Data.Now),"full five hour placeholder window can start");
+        ready.Short.Reset=Data.Now+60;
+        Ok(!Service.CanStartSession(ready,Data.Now),"running session is skipped");
+        ready.Short.Reset=null;ready.Week.Remaining=0;
+        Ok(!Service.CanStartSession(ready,Data.Now),"exhausted weekly allowance skipped");
+        ready.Week.Remaining=100;ready.Allowed=false;
+        Ok(!Service.CanStartSession(ready,Data.Now),"disallowed ordinary usage skipped");
+        ready.Allowed=null;
+        Ok(!Service.CanStartSession(ready,Data.Now),"unknown ordinary allowance skipped");
+        var t=Data.Now;
+        var observed=new ProviderState{Last=ready,Verified=true,TurnCompleted=t};
+        ready.Checked=t;
+        Ok(Board.TurnEvidence(observed,t)=="Checking usage","no pre-turn proof");
+        ready.Checked=t+1;
+        Ok(Board.TurnEvidence(observed,t+1)=="Window unconfirmed","unchanged meter");
+        ready.Short.Remaining=99;ready.Short.Reset=t+17990;
+        Ok(Board.TurnEvidence(observed,t+1)=="Usage observed","usage confirmed");
+        Ok(Board.TurnEvidence(observed,t+120)=="","temporary evidence expires");
+        Board.Clear(observed);
+        Ok(observed.TurnCompleted==0,"identity clears evidence");
+        Ok(Board.Delay(9)==3600,"backoff cap");
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        var samples=Enumerable.Range(0,100).Select(Sim).ToArray();
+        int alerts=0;
+        var schedule=new Board{ResetAlerts=true};
+        foreach(var a in samples){
+            a.Short.Reset=t+40;a.Checked=t;
+            schedule.Accept(Board.Key(a.Slot),a,false,1,t);
+            var next=Sim(a.Slot);next.Checked=t+43;next.Short.Remaining=100;next.Short.Reset=t+18043;
+            if(schedule.Accept(Board.Key(a.Slot),next,false,1,t+43)!="")alerts++;
+            Ok(schedule.Accept(Board.Key(a.Slot),next,false,1,t+43)=="","no duplicate reset alert");
+        }
+        Ok(alerts==100,"all profiles observed");
+        Console.WriteLine("300 synthetic meter readings including reset alerts: {0:N2} ms",timer.Elapsed.TotalMilliseconds);
     }
     [STAThread]public static int Main(string[] args){
         if(args.Length==1&&args[0]=="--wait-probe"){Thread.Sleep(30000);return 0;}
         try{
-            Fixture();Extra();Console.WriteLine("Passed "+n+" local checks.");
+            var process=System.Diagnostics.Process.GetCurrentProcess();
+            var start=process.TotalProcessorTime;
+            Fixture();Extra();
+            process.Refresh();
+            Console.WriteLine("Diagnostics CPU {0:N0} ms, peak working set {1:N1} MiB",
+                (process.TotalProcessorTime-start).TotalMilliseconds,process.PeakWorkingSet64/1048576.0);
+            Console.WriteLine("Passed "+n+" local checks.");
             return 0;
         }catch(Exception e){Console.Error.WriteLine(e);return 1;}
     }

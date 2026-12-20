@@ -70,6 +70,24 @@ class Service {
         return a;
 #endif
     }
+    public static bool CanStartSession(Account a,long now){
+        return a!=null&&a.Ready&&a.Allowed==true&&a.Short.Remaining==100&&
+            a.Week.Remaining.HasValue&&a.Week.Remaining.Value>0&&
+            (!a.Short.Reset.HasValue||a.Short.Reset.Value<=now||
+             (a.Checked>0 && a.Short.Reset.Value-a.Checked>=17999 && a.Short.Reset.Value-a.Checked<=18001));
+    }
+    public bool StartSession(Account expected,CancellationToken token){
+        Paths.Plain(Paths.Dir(expected.Slot));Paths.Plain(Paths.Auth(expected.Slot));
+        using(var client=new Client(Exe,expected.Slot,token)){
+            var fresh=new Account{Slot=expected.Slot,Present=File.Exists(Paths.Auth(expected.Slot))};
+            Identity(fresh,client);
+            Data.Check(fresh.IdentityReady&&fresh.Key==expected.Key,"The account changed. Refresh first.");
+            fresh.Limits(client.Call("account/rateLimits/read",new {}));
+            if(!CanStartSession(fresh,Data.Now))return false;
+            client.StartSessionTurn();
+            return true;
+        }
+    }
     public void Connect(int slot,bool replace,CancellationToken token,Action<string> progress){
         Data.Check(slot>0,"Add accounts only in separate profiles.");
         Paths.Plain(Paths.Dir(slot));Directory.CreateDirectory(Paths.Dir(slot));Paths.Plain(Paths.Auth(slot));
@@ -165,15 +183,18 @@ class Service {
         if(clients.Desktop){
             progress("Closing ChatGPT…");
             WindowCheck.WakeForQuit(token);
+            bool sent;
             using(var quitWindow=CancellationTokenSource.CreateLinkedTokenSource(token)){
+                var attempt=quitWindow.Token;
                 quitWindow.CancelAfter(2500);
-                var request=System.Threading.Tasks.Task.Run(()=>Blockers.RequestQuit(quitWindow.Token));
-                request.Wait(2600,token);
+                var request=System.Threading.Tasks.Task.Run(()=>Blockers.RequestQuit(attempt));
+                sent=request.Wait(2600,token)&&request.Result;
+                quitWindow.Cancel();
             }
-            if(WindowCheck.Find()!=IntPtr.Zero){
-                if(token.WaitHandle.WaitOne(300))token.ThrowIfCancellationRequested();
-                if(WindowCheck.Find()!=IntPtr.Zero)Blockers.RequestShortcut(token);
-            }
+            token.ThrowIfCancellationRequested();
+            // A blocked or unavailable command cannot benefit from a long exit wait.
+            if(!sent&&Blockers.Inspect().Desktop)
+                throw new DeskError("Couldn't send Quit to ChatGPT. Check for an open dialog. Your account is unchanged.");
             Blockers.Wait(Blockers.Inspect,progress,token,120);
         }
         Data.Check(!Blockers.Inspect().Busy,"ChatGPT or a Codex session is still running. No switch made.");

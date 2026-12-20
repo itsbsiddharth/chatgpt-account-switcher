@@ -14,7 +14,9 @@ static class Lab {
  public static Process Child;
  public static bool Alive{get{return Child!=null&&!Child.HasExited;}}
  static string root;
- static bool keyboard;
+ static bool keyboard,refuse;
+ public static bool IgnoreFirst;
+ public static bool UseKeyboard{get{return keyboard;}}
  public static Account Profile(int slot){
     var value=File.ReadAllText(Paths.Auth(slot));
     return new Account{Slot=slot,Key=value,Name=value+"@example.com",Present=true,Compatible=true,Loaded=true,Checked=Data.Now};
@@ -28,7 +30,7 @@ static class Lab {
     foreach(string name in new[]{"Review your account details","Email",display+"@example.com","Plan"})box.Children.Add(new TextBlock{Text=name});
     var window=new Window{Content=box,Title="ChatGPT Account Switcher test fixture",Width=210,Height=142,Top=20,Left=20,ShowActivated=true,ShowInTaskbar=true,Opacity=0.15};
     Action close=()=>{File.WriteAllText(Path.Combine(Environment.CurrentDirectory,"exit-"+display),onlyKeyboard?"shortcut":"menu");window.Close();};
-    quit.Click+=delegate{close();};
+    quit.Click+=delegate{if(!refuse)close();};
     window.PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
         if(e.Key==Key.Q&&Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;close();}
     };
@@ -36,11 +38,12 @@ static class Lab {
     new Application().Run(window);
  }
  public static void Launch(){
-    Child=Process.Start(new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location,keyboard?"/fixture /keys":"/fixture"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root});
+    Child=Process.Start(new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location,keyboard?"/fixture /keys":refuse?"/fixture /refuse":"/fixture"){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root});
     for(int i=0;i<60&&Alive;i++){Child.Refresh();if(Child.MainWindowHandle!=IntPtr.Zero)break;Thread.Sleep(60);}
     Thread.Sleep(130);
  }
  [STAThread] static int Main(string[] args){
+   refuse=args.Contains("/refuse");IgnoreFirst=args.Contains("/ignored");
    if(args.Contains("/fixture")){
      if(!Path.GetFileName(Environment.CurrentDirectory).StartsWith("orbitlab-"))return 3;
      RenderWindow(args.Contains("/keys"));return 0;
@@ -58,12 +61,12 @@ static class Lab {
      try{
        service.Switch(first,selected,CancellationToken.None,s=>Console.WriteLine(s),()=>{},()=>installed=true,Board.Changed(0),Board.Changed(1));
      }catch(DeskError ex){
-       if(!keyboard||!ex.Message.Contains("did not exit")||installed||Profile(0).Key!=first.Key||Profile(1).Key!=selected.Key)throw;
-       Console.WriteLine("Windows did not grant the shortcut path. The requested exchange was safely refused.");
+       if(!(keyboard||refuse)||!(ex.Message.Contains("did not exit")||keyboard&&ex.Message.Contains("send Quit"))||installed||Profile(0).Key!=first.Key||Profile(1).Key!=selected.Key)throw;
+       Console.WriteLine("Desktop stayed open. Both dummy accounts unchanged.");
        return 0;
      }
      var marker=Path.Combine(root,"exit-demo1");
-     bool ok=installed&&Child.Id!=original&&File.Exists(marker)
+     bool ok=!refuse&&installed&&Child.Id!=original&&File.Exists(marker)
        &&File.ReadAllText(marker)==(keyboard?"shortcut":"menu")&&WindowCheck.Match(selected.Name,first.Name)
        &&!WindowCheck.Match(first.Name,selected.Name)&&Profile(1).Key==first.Key;
      Console.WriteLine((keyboard?"Shortcut":"Menu")+". New process rendered selected email and old login parked = "+ok+". Mock handoff through UI verification "+timer.ElapsedMilliseconds+" ms.");

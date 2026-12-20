@@ -37,7 +37,7 @@ partial class Desk : Window {
         Warning="#E5BC7C", Confirmed="#AEC7A7";
     static readonly Dictionary<string,SolidColorBrush> BrushesByColor=new Dictionary<string,SolidColorBrush>();
     readonly TextBlock status=Text("Starting…",12,Quiet);
-    readonly Button stop, settings, add, reconnect;
+    readonly Button stop, settings, add, reconnect, startAll;
     readonly TextBlock shortcut=Text("",12,Quiet);
     readonly ListBox dashboardList;
     ListBox popupList;
@@ -117,7 +117,7 @@ partial class Desk : Window {
         }catch{}};
     }
     public Desk(bool testing=false){
-        Title=Product;Width=744;MinWidth=610;Height=452;MinHeight=246;
+        Title=Product;Width=860;MinWidth=740;Height=452;MinHeight=246;
         MaxHeight=Math.Max(400,SystemParameters.WorkArea.Height-22);
         Background=Color(BackgroundColor);Foreground=Color(TextColor);FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI");
         UseLayoutRounding=true;SnapsToDevicePixels=true;WindowStartupLocation=WindowStartupLocation.CenterScreen;
@@ -136,7 +136,9 @@ partial class Desk : Window {
         add.HorizontalAlignment=HorizontalAlignment.Left;
         reconnect=Button("",()=>PendingAccounts(this),false,true);
         reconnect.Visibility=Visibility.Collapsed;
-        var bottom=Stack(Space(6),Pair(add,reconnect));
+        startAll=Button("Start all sessions",()=>StartSessions(cards),true);
+        startAll.ToolTip="Start only eligible five-hour windows with one minimal Codex request per account.";
+        var bottom=Stack(Space(6),Pair(Row(add,reconnect),startAll));
         DockPanel.SetDock(bottom,Dock.Bottom);content.Children.Add(bottom);
         dashboardList=VirtualList(rows);content.Children.Add(dashboardList);
         BindNavigation(this,dashboardList);
@@ -176,7 +178,7 @@ partial class Desk : Window {
     static Grid Columns(UIElement identity,UIElement session,UIElement week,UIElement action,bool compact){
         var grid=new Grid{Margin=new Thickness(11,0,11,0)};
         foreach(var width in new[]{new GridLength(1.55,GridUnitType.Star),new GridLength(1,GridUnitType.Star),new GridLength(1,GridUnitType.Star),
-            new GridLength(compact?70:77)})grid.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
+            new GridLength(compact?70:177)})grid.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
         int col=0;
         foreach(var cell in new[]{identity,session,week,action}){
             var wrap=new Border{Child=cell,Padding=new Thickness(0,0,col==0?9:col<3?12:0,0),VerticalAlignment=VerticalAlignment.Center};
@@ -269,7 +271,7 @@ partial class Desk : Window {
         string state=StateFor(a,s,Data.Now,board.Pending);
         string name=NameFor(a);
         string plan=String.IsNullOrEmpty(a.Plan)?"":Char.ToUpperInvariant(a.Plan[0])+a.Plan.Substring(1);
-        string label=String.Join("  ·  ",new[]{plan,state,board.ShowResets&&a.Passes!="\u2014"?a.Passes+(a.Passes=="1"?" reset":" resets"):""}.Where(x=>x!=""));
+        string label=String.Join("  ·  ",new[]{plan,state,compact?"":Board.TurnEvidence(s,Data.Now),board.ShowResets&&a.Passes!="\u2014"?a.Passes+(a.Passes=="1"?" reset":" resets"):""}.Where(x=>x!=""));
         var display=Text(name,compact?13:15,TextColor,true);
         display.ToolTip=a.Name;
         var info=Text(label,11,state=="Active"?Confirmed:Quiet);
@@ -288,7 +290,15 @@ partial class Desk : Window {
         else if(state=="Sign-in needed"||a.Present&&!a.Known&&s.Issue!="")action=Button("Sign in",()=>Connect(a));
         else{action=Button("Switch",()=>Switch(a));action.IsEnabled=CanSwitch(a);action.ToolTip="Restarts ChatGPT using this account";}
         if(compact)action.FontSize=12;
-        var body=Columns(nameRow,MeterCell(a.Short,fresh,compact),MeterCell(a.Week,fresh,compact),action,compact);
+        UIElement actions=action;
+        if(!compact){
+            var start=Button("Start session",()=>StartSessions(new[]{a}));
+            start.IsEnabled=CanStart(a);
+            start.ToolTip=CanStart(a)?"Uses one minimal request to start a five-hour window.":SessionStartStatus(a);
+            ToolTipService.SetShowOnDisabled(start,true);
+            actions=Row(start,Gutter(5),action);
+        }
+        var body=Columns(nameRow,MeterCell(a.Short,fresh,compact),MeterCell(a.Week,fresh,compact),actions,compact);
         body.MinHeight=RowHeight(compact)-1;
         return Stack(new Border{Child=body,Background=Color(active?Active:BackgroundColor),CornerRadius=new CornerRadius(6)},Line());
     }
@@ -311,6 +321,7 @@ partial class Desk : Window {
         reconnect.Content="Finish sign-in ("+board.ToConnect.Count+")";
         reconnect.IsEnabled=!working&&queued==null;
         add.IsEnabled=!working&&queued==null;
+        startAll.IsEnabled=cards.Any(CanStart);
         if(fittedCount!=cards.Length){
             fittedCount=cards.Length;
             Height=Math.Min(MaxHeight,194+RowHeight(false)*Math.Max(1,cards.Length));
@@ -332,6 +343,40 @@ partial class Desk : Window {
             quick.Width=Math.Min(area.Width-24,board.LocalTimes||board.FullEmail?622:548);
             quick.Left=area.Right-quick.Width-12;quick.Top=area.Bottom-quick.Height-12;
         }
+    }
+    bool CanStart(Account a){
+        return !working&&queued==null&&board.Pending==""&&Board.Fresh(board.For(a),Data.Now)
+            && Data.Now-board.For(a).SessionStartAttempt>=120 && Service.CanStartSession(a,Data.Now);
+    }
+    string SessionStartStatus(Account a){
+        if(working||queued!=null)return "Another operation is running.";
+        if(!Board.Fresh(board.For(a),Data.Now))return "Waiting for a fresh usage reading.";
+        if(Data.Now-board.For(a).SessionStartAttempt<120)return "A session request was recently attempted. Wait for the meter to refresh.";
+        if(a.Allowed==null||a.Week.Remaining==null)return "Waiting for confirmed ordinary allowance.";
+        if(a.Allowed==false||a.Week.Remaining<=0)return "No ordinary weekly allowance available.";
+        return "The five-hour window is already running or unavailable.";
+    }
+    void StartSessions(IEnumerable<Account> selected){
+        var candidates=selected.Where(CanStart).GroupBy(a=>a.Key).Select(g=>g.First()).ToArray();
+        if(candidates.Length==0){Status("No ready five-hour windows. Refresh or wait for reset.");return;}
+        int started=0,skipped=selected.Count()-candidates.Length,failed=0;
+        var failures=new List<string>();
+        Work("Starting "+candidates.Length+" session(s)…",ct=>{
+            foreach(var account in candidates){
+                ct.ThrowIfCancellationRequested();
+                Progress("Starting "+account.Name+"…");
+                try{
+                    Dispatcher.Invoke(new Action(()=>{board.State(Board.Key(account.Slot)).SessionStartAttempt=Data.Now;Save();}));
+                    if(svc.StartSession(account,ct)){
+                        started++;
+                        Dispatcher.Invoke(new Action(()=>{board.For(account).TurnCompleted=Data.Now;}));
+                    }else skipped++;
+                }catch(OperationCanceledException){throw;}
+                catch(Exception e){failed++;failures.Add(account.Name+": "+Data.Note(e));}
+                finally{Dispatcher.Invoke(new Action(()=>{board.State(Board.Key(account.Slot)).Next=0;}));}
+            }
+        },"",true,()=>started+" turns completed, "+skipped+" skipped, "+failed+" failed."
+            +(failures.Count==0?"":" "+String.Join(" | ",failures)));
     }
     bool CanSwitch(Account a){
         if(working||queued!=null||a.Slot<=0||!a.Known||!a.Present||cards.Length==0||!cards[0].Known||!cards[0].Present)return false;
@@ -394,9 +439,10 @@ partial class Desk : Window {
         var full=Check("Show full email addresses",board.FullEmail);
         var local=Check("Show local reset times alongside countdowns",board.LocalTimes);
         var resets=Check("Show available resets under account names",board.ShowResets);
+        var alerts=Check("Notify when five-hour usage resets",board.ResetAlerts);
         var notice=Check("Notify when an allowance falls to "+board.Threshold+"%",board.Notifications);
         var error=Para("",12,Warning);
-        var panel=Stack(startup,full,local,resets,notice,Space(6),Row(Text("Quick view shortcut   Ctrl + Alt +",13,Quiet),Gutter(8),hot),
+        var panel=Stack(startup,full,local,resets,notice,alerts,Space(6),Row(Text("Quick view shortcut   Ctrl + Alt +",13,Quiet),Gutter(8),hot),
             Space(11),Line(),Space(10),Text("Move accounts to another PC",13,TextColor,true),
             Para("Exports emails, names and order. Sign in on the new PC.",12),Space(6),
             Row(Button("Import accounts",()=>TransferAccounts(false,error)),Gutter(8),Button("Export accounts",()=>TransferAccounts(true,error))),
@@ -409,6 +455,7 @@ partial class Desk : Window {
                 if(startup.IsChecked==true)reg.SetValue("Account Desk","\""+Process.GetCurrentProcess().MainModule.FileName+"\" --tray");
                 else reg.DeleteValue("Account Desk",false);
             }
+            board.ResetAlerts=alerts.IsChecked==true;
             board.LocalTimes=local.IsChecked==true;board.ShowResets=resets.IsChecked==true;
             board.Shortcut=key;board.FullEmail=full.IsChecked==true;board.Notifications=notice.IsChecked==true;
             Save();Render();w.Close();
