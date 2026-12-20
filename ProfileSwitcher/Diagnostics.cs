@@ -49,6 +49,16 @@ static partial class Diagnostics {
         Ok(Client.Expired(new Map{{"code",401}})&&!Client.Expired(new Map{{"message","HTTP 4010"}}),"auth codes");
         Blocks(()=>sample.Limits(new Map{{"accountId","demo"},{"rateLimits",new Map{{"limitId","codex"}}}}),"empty windows");
         Ok(Data.Date(long.MaxValue)=="Not reported","malformed timestamp");
+        var ready=Sim(0);ready.Short.Remaining=100;ready.Short.Reset=null;
+        Ok(Service.CanStartSession(ready,Data.Now),"ready session can start");
+        ready.Short.Reset=ready.Checked+18000;
+        Ok(Service.CanStartSession(ready,Data.Now),"full five hour placeholder window can start");
+        ready.Short.Reset=Data.Now+60;
+        Ok(!Service.CanStartSession(ready,Data.Now),"running session is skipped");
+        ready.Short.Reset=null;ready.Week.Remaining=0;
+        Ok(!Service.CanStartSession(ready,Data.Now),"exhausted weekly allowance skipped");
+        ready.Week.Remaining=100;ready.Allowed=false;
+        Ok(!Service.CanStartSession(ready,Data.Now),"disallowed ordinary usage skipped");
     }
     [STAThread]public static int Main(string[] args){
         if(args.Length==1&&args[0]=="--wait-probe"){Thread.Sleep(30000);return 0;}

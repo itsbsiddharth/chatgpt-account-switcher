@@ -14,7 +14,7 @@ class PointSample {
  public long Time; public int? Five,Week;
 }
 class ProviderState {
- public Account Last;public string Issue="",Display="",Detail="",Stats=""; public long LastStats,Next,Stamp,Attempt;public int Failures;public bool Verified;
+ public Account Last;public string Issue="",Display="",Detail="",Stats=""; public long LastStats,Next,Stamp,Attempt,SessionStartAttempt;public int Failures;public bool Verified;
  public List<PointSample> Trend=new List<PointSample>();
 }
 class Board {

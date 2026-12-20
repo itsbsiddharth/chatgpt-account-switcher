@@ -41,6 +41,8 @@ Get-FileHash .\ChatGPT-Account-Switcher-Setup.exe -Algorithm SHA256
 - Percentages show **how much is left**. The active account refreshes about every five seconds while focused. Other accounts refresh less often. Countdown timers tick locally. Offline readings can be stale.
 - For a long list, type the start of a name to bring it into view, or use Home, End, Page Up and Page Down.
 
+* In the dashboard, **Start session** and **Start all sessions** request a short, ephemeral Codex turn in an eligible profile. This consumes ordinary usage allowance, prefers a lightweight available model and skips running windows, exhausted limits, stale readings and recent attempts. The desktop account is not switched. Verify the new reset time from a fresh reading.
+
 ## If switching stops
 
 - **No account appears** — Confirm the Store desktop app is installed and signed in. Browser-only sessions, API keys, custom Codex homes and keyring storage are unsupported.

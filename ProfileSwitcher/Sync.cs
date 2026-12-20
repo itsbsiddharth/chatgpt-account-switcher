@@ -141,11 +141,11 @@ partial class Desk {
         if(operation!=null&&!inCommit)operation.Cancel();
         else if(queued!=null){queued=null;stop.Visibility=Visibility.Collapsed;Status("Cancelled");}
     }
-    async void Work(string label,Action<CancellationToken> action,string done,bool cancel=true){
+    async void Work(string label,Action<CancellationToken> action,string done,bool cancel=true,Func<string> summary=null){
         if(working||stopping||queued!=null)return;
         if(OldUtility()){Status("Quit the older Account Desk before changing accounts.",true);return;}
         if(polling){
-            queued=()=>Work(label,action,done,cancel);Status(label);stop.Visibility=Visibility.Visible;
+            queued=()=>Work(label,action,done,cancel,summary);Status(label);stop.Visibility=Visibility.Visible;
             pollStop.Cancel();return;
         }
         working=true;inCommit=false;operation=new CancellationTokenSource();var token=operation.Token;
@@ -154,7 +154,7 @@ partial class Desk {
         try{
             if(svc==null||!File.Exists(svc.Exe))svc=await Task.Run(()=>new Service(),token);
             await Task.Run(()=>{svc.CloseVisibleUsageReader();action(token);},token);
-            Status(done);keepStatusUntil=Data.Now+12;
+            Status(summary==null?done:summary());keepStatusUntil=Data.Now+30;
         }catch(OperationCanceledException){Status("Cancelled");keepStatusUntil=Data.Now+5;}
         catch(Exception e){Status(Data.Note(e),true);keepStatusUntil=Data.Now+30;}
         finally{
