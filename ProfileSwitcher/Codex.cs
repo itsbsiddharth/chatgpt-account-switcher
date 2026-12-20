@@ -120,6 +120,21 @@ static class Paths {
             if(!p.WaitForExit(15000)){try{p.Kill();}catch{}throw new DeskError("Windows took too long to find ChatGPT. Try Refresh.");}
             string dir=output.Result.Trim();
             Data.Check(Path.IsPathRooted(dir) && Regex.IsMatch(dir,@"(?i)^[a-z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[0-9.]+_(x64|arm64)__2p2nqsd0c76g0$"),"Could not confirm the Microsoft Store package. Check the ChatGPT app and refresh.");
+            string configured=Environment.GetEnvironmentVariable("ACCOUNTDESK_CODEX_CLI");
+
+            // The Store package executable can be inaccessible to non-packaged
+            // apps on Windows. Prefer the installed per-user Codex CLI cache.
+            if(String.IsNullOrEmpty(configured)){
+                string bin=Path.Combine(Local,"OpenAI","Codex","bin");
+                if(Directory.Exists(bin)){
+                    configured=Directory.EnumerateDirectories(bin)
+                        .Select(x=>Path.Combine(x,"codex.exe"))
+                        .Where(File.Exists)
+                        .OrderByDescending(File.GetLastWriteTimeUtc)
+                        .FirstOrDefault();
+                }
+            }
+            if(!String.IsNullOrEmpty(configured) && Path.IsPathRooted(configured) && File.Exists(configured))return configured;
             string exe=Path.Combine(dir,@"app\resources\codex.exe");
             Data.Check(File.Exists(exe),"The bundled Codex client moved. Check for an app update.");
             return exe;
@@ -131,6 +146,7 @@ static class Paths {
 sealed class Client : IDisposable {
     Process p; int seq; JavaScriptSerializer json=new JavaScriptSerializer(){MaxJsonLength=4194304};
     CancellationToken cancel;
+    Map earlyCompletedTurn;
     internal void SetCancellation(CancellationToken token){cancel=token;}
     public Client(string exe,int slot,CancellationToken token) {
         cancel=token;cancel.ThrowIfCancellationRequested();
@@ -169,10 +185,48 @@ sealed class Client : IDisposable {
         var watch=Stopwatch.StartNew();
         while(true){
             var msg=Next(watch,22);
+            if(method=="turn/start"&&msg.S("method")=="turn/completed")earlyCompletedTurn=msg.M("params");
             if(msg.N("id")!=id || msg.S("method")!="")continue;
             if(msg.V("error")!=null && Expired(msg.M("error")))throw new DeskError("Authentication expired. Sign in again.");
             if(msg.V("error")!=null)throw new DeskError("Codex could not complete "+method+". Check the connection or sign in again.");
             return msg.M("result")??new Map();
+        }
+    }
+    // One ephemeral, read-only turn. This never installs or exchanges a login.
+    public void StartSessionTurn() {
+        var models=Call("model/list",new {limit=100,includeHidden=false}).Rows("data")
+            .Where(m=>!m.S("model").Equals("")&&m.B("hidden")!=true).ToArray();
+        var model=models.FirstOrDefault(m=>m.S("model").IndexOf("luna",StringComparison.OrdinalIgnoreCase)>=0)
+            ??models.FirstOrDefault(m=>m.S("model").IndexOf("mini",StringComparison.OrdinalIgnoreCase)>=0)
+            ??models.FirstOrDefault(m=>m.B("isDefault")==true);
+        Data.Check(model!=null,"No eligible Codex model was advertised.");
+        var efforts=model.Rows("supportedReasoningEfforts").Select(m=>m.S("reasoningEffort")).ToArray();
+        string effort=new[]{"none","minimal","low","medium"}.FirstOrDefault(e=>efforts.Contains(e))??model.S("defaultReasoningEffort");
+        Data.Check(effort!="","The model did not advertise a reasoning effort.");
+        string tier=model.Rows("serviceTiers").Select(t=>t.S("id")).FirstOrDefault(t=>t=="standard"||t=="default");
+        var thread=Call("thread/start",new {model=model.S("model"),ephemeral=true,cwd=Paths.Sandbox,
+            approvalPolicy="never",sandbox="read-only",serviceTier=tier,
+            baseInstructions="Reply with OK only. Do not use tools."}).M("thread");
+        string threadId=thread.S("id");
+        Data.Check(threadId!="","Codex did not create an ephemeral thread.");
+        earlyCompletedTurn=null;
+        var turn=Call("turn/start",new {threadId,effort,serviceTier=tier,
+            input=new[]{new {type="text",text="OK",text_elements=new object[0]}}}).M("turn");
+        string turnId=turn.S("id");
+        Data.Check(turnId!="","Codex did not return a turn ID.");
+        if(earlyCompletedTurn.S("threadId")==threadId&&earlyCompletedTurn.M("turn").S("id")==turnId)turn=earlyCompletedTurn.M("turn");
+        string status=turn.S("status");
+        if(status=="completed")return;
+        Data.Check(status!="failed"&&status!="interrupted","The session request did not complete.");
+        var watch=Stopwatch.StartNew();
+        while(true){
+            var message=Next(watch,60);
+            var args=message.M("params");
+            if(message.S("method")!="turn/completed"||args.S("threadId")!=threadId)continue;
+            var finished=args.M("turn");
+            if(finished.S("id")!=turnId)continue;
+            Data.Check(finished.S("status")=="completed","The session request did not complete.");
+            return;
         }
     }
     public static bool Expired(Map e) {

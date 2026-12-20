@@ -37,7 +37,7 @@ partial class Desk : Window {
         Warning="#E5BC7C", Confirmed="#AEC7A7";
     static readonly Dictionary<string,SolidColorBrush> BrushesByColor=new Dictionary<string,SolidColorBrush>();
     readonly TextBlock status=Text("Starting…",12,Quiet);
-    readonly Button stop, settings, add;
+    readonly Button stop, settings, add, startAll;
     readonly TextBlock shortcut=Text("",12,Quiet);
     readonly ListBox dashboardList;
     ListBox popupList;
@@ -117,7 +117,7 @@ partial class Desk : Window {
         }catch{}};
     }
     public Desk(bool testing=false){
-        Title=Product;Width=744;MinWidth=610;Height=452;MinHeight=246;
+        Title=Product;Width=860;MinWidth=740;Height=452;MinHeight=246;
         MaxHeight=Math.Max(400,SystemParameters.WorkArea.Height-22);
         Background=Color(BackgroundColor);Foreground=Color(TextColor);FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI");
         UseLayoutRounding=true;SnapsToDevicePixels=true;WindowStartupLocation=WindowStartupLocation.CenterScreen;
@@ -134,7 +134,9 @@ partial class Desk : Window {
         footer=Stack(Line(),Space(6),Pair(status,stop));DockPanel.SetDock(footer,Dock.Bottom);content.Children.Add(footer);
         add=Button("+   Add account",()=>Connect(new Account{Slot=Paths.Next()}),false,true);
         add.HorizontalAlignment=HorizontalAlignment.Left;
-        var bottom=Stack(Space(6),add);
+        startAll=Button("Start all sessions",()=>StartSessions(cards),true);
+        startAll.ToolTip="Start only eligible five-hour windows with one minimal Codex request per account.";
+        var bottom=Stack(Space(6),Pair(add,startAll));
         DockPanel.SetDock(bottom,Dock.Bottom);content.Children.Add(bottom);
         dashboardList=VirtualList(rows);content.Children.Add(dashboardList);
         BindNavigation(this,dashboardList);
@@ -174,7 +176,7 @@ partial class Desk : Window {
     static Grid Columns(UIElement identity,UIElement session,UIElement week,UIElement action,bool compact){
         var grid=new Grid{Margin=new Thickness(11,0,11,0)};
         foreach(var width in new[]{new GridLength(1.55,GridUnitType.Star),new GridLength(1,GridUnitType.Star),new GridLength(1,GridUnitType.Star),
-            new GridLength(compact?70:77)})grid.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
+            new GridLength(compact?70:177)})grid.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
         int col=0;
         foreach(var cell in new[]{identity,session,week,action}){
             var wrap=new Border{Child=cell,Padding=new Thickness(0,0,col==0?9:col<3?12:0,0),VerticalAlignment=VerticalAlignment.Center};
@@ -286,7 +288,15 @@ partial class Desk : Window {
         else if(state=="Sign-in needed"||a.Present&&!a.Known&&s.Issue!="")action=Button("Sign in",()=>Connect(a));
         else{action=Button("Switch",()=>Switch(a));action.IsEnabled=CanSwitch(a);action.ToolTip="Restarts ChatGPT using this account";}
         if(compact)action.FontSize=12;
-        var body=Columns(nameRow,MeterCell(a.Short,fresh,compact),MeterCell(a.Week,fresh,compact),action,compact);
+        UIElement actions=action;
+        if(!compact){
+            var start=Button("Start session",()=>StartSessions(new[]{a}));
+            start.IsEnabled=CanStart(a);
+            start.ToolTip=CanStart(a)?"Uses one minimal request to start a five-hour window.":SessionStartStatus(a);
+            ToolTipService.SetShowOnDisabled(start,true);
+            actions=Row(start,Gutter(5),action);
+        }
+        var body=Columns(nameRow,MeterCell(a.Short,fresh,compact),MeterCell(a.Week,fresh,compact),actions,compact);
         body.MinHeight=RowHeight(compact)-1;
         return Stack(new Border{Child=body,Background=Color(active?Active:BackgroundColor),CornerRadius=new CornerRadius(6)},Line());
     }
@@ -306,6 +316,7 @@ partial class Desk : Window {
     void Draw(){
         shortcut.Text="Quick view    Ctrl + Alt + "+board.Shortcut;
         add.IsEnabled=!working&&queued==null;
+        startAll.IsEnabled=cards.Any(CanStart);
         if(fittedCount!=cards.Length){
             fittedCount=cards.Length;
             Height=Math.Min(MaxHeight,194+RowHeight(false)*Math.Max(1,cards.Length));
@@ -327,6 +338,36 @@ partial class Desk : Window {
             quick.Width=Math.Min(area.Width-24,board.LocalTimes||board.FullEmail?622:548);
             quick.Left=area.Right-quick.Width-12;quick.Top=area.Bottom-quick.Height-12;
         }
+    }
+    bool CanStart(Account a){
+        return !working&&queued==null&&board.Pending==""&&Board.Fresh(board.For(a),Data.Now)
+            && Data.Now-board.For(a).SessionStartAttempt>=120 && Service.CanStartSession(a,Data.Now);
+    }
+    string SessionStartStatus(Account a){
+        if(working||queued!=null)return "Another operation is running.";
+        if(!Board.Fresh(board.For(a),Data.Now))return "Waiting for a fresh usage reading.";
+        if(Data.Now-board.For(a).SessionStartAttempt<120)return "A session request was recently attempted. Wait for the meter to refresh.";
+        if(a.Allowed==false||a.Week.Remaining<=0)return "No ordinary weekly allowance available.";
+        return "The five-hour window is already running or unavailable.";
+    }
+    void StartSessions(IEnumerable<Account> selected){
+        var candidates=selected.Where(CanStart).ToArray();
+        if(candidates.Length==0){Status("No ready five-hour windows. Refresh or wait for reset.");return;}
+        int started=0,skipped=0,failed=0;
+        var failures=new List<string>();
+        Work("Starting "+candidates.Length+" session(s)…",ct=>{
+            foreach(var account in candidates){
+                ct.ThrowIfCancellationRequested();
+                Progress("Starting "+account.Name+"…");
+                try{
+                    Dispatcher.Invoke(new Action(()=>{board.State(Board.Key(account.Slot)).SessionStartAttempt=Data.Now;Save();}));
+                    if(svc.StartSession(account,ct))started++;else skipped++;
+                }catch(OperationCanceledException){throw;}
+                catch(Exception e){failed++;failures.Add(account.Name+": "+Data.Note(e));}
+                finally{Dispatcher.Invoke(new Action(()=>{board.State(Board.Key(account.Slot)).Next=0;}));}
+            }
+        },"",true,()=>started+" requested, "+skipped+" skipped, "+failed+" failed."
+            +(failures.Count==0?"":" "+String.Join(" | ",failures)));
     }
     bool CanSwitch(Account a){
         if(working||queued!=null||a.Slot<=0||!a.Known||!a.Present||cards.Length==0||!cards[0].Known||!cards[0].Present)return false;
