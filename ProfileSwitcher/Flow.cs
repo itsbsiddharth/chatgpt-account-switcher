@@ -67,17 +67,19 @@ class Blockers {
     int pid;
     if(window==IntPtr.Zero||ct.IsCancellationRequested||GetWindowThreadProcessId(window,out pid)==0||!Owned(window,pid))return false;
     if(!IsWindowEnabled(window))return false;
-    if(RequestAccelerator(window,pid,ct)){
+    bool dispatched=RequestAccelerator(window,pid,ct);
+    if(dispatched){
         // Input delivery is not proof of exit. Allow shutdown to begin, then
         // try one menu invocation only if the same window is still interactive.
         for(int i=0;i<8;i++){
             if(ct.WaitHandle.WaitOne(100)||!IsWindowVisible(window))return true;
         }
-        if(!ct.IsCancellationRequested&&Owned(window,pid)&&IsWindowEnabled(window)
-           &&WindowCheck.GetForegroundWindow()==window)RequestMenuQuit(window,pid,ct);
-        return true;
     }
-    return !ct.IsCancellationRequested&&Owned(window,pid)&&IsWindowEnabled(window)&&RequestMenuQuit(window,pid,ct);
+    // Foreground is required for keystrokes. UI Automation invokes a menu
+    // on the original window directly, even when focus has since changed.
+    if(!ct.IsCancellationRequested&&Owned(window,pid)&&IsWindowVisible(window)&&IsWindowEnabled(window))
+        return RequestMenuQuit(window,pid,ct)||dispatched;
+    return dispatched;
    }catch{return false;}
  }
  internal static bool ReadyForKeys(Func<bool> focused,Func<bool> held,CancellationToken token,int budget){
@@ -182,7 +184,7 @@ class Blockers {
        new PropertyCondition(AutomationElement.ProcessIdProperty,pid),new PropertyCondition(AutomationElement.IsOffscreenProperty,false)));
     var files=candidates.Cast<AutomationElement>().Select(x=>Menu(x,pid,ControlType.MenuItem,FileLabel)).Where(x=>x!=null).Distinct().ToArray();
     var file=files.Length==1?files[0]:null;
-    if(file==null||!Owned(h,pid)||ct.IsCancellationRequested)return false;
+    if(file==null||!Owned(h,pid)||!IsWindowEnabled(h)||ct.IsCancellationRequested)return false;
     object expand;
     if(file.TryGetCurrentPattern(ExpandCollapsePattern.Pattern,out expand))((ExpandCollapsePattern)expand).Expand();
     else if(!Invoke(file))return false;
@@ -193,7 +195,7 @@ class Blockers {
         var popup=AutomationElement.RootElement.FindFirst(TreeScope.Children,new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty,pid),new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Menu)));
         if(popup!=null)quit=Menu(popup,pid,ControlType.MenuItem,QuitLabel);
       }
-      if(quit!=null && Owned(h,pid) && !ct.IsCancellationRequested)return Invoke(quit);
+      if(quit!=null && Owned(h,pid) && IsWindowEnabled(h) && !ct.IsCancellationRequested)return Invoke(quit);
     }
     if(expand!=null && !ct.IsCancellationRequested)((ExpandCollapsePattern)expand).Collapse();
    }catch{}

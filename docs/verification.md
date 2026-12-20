@@ -1,6 +1,17 @@
 ﻿# Verification
 
-## Current Windows build
+## Client compatibility and focus regression
+
+The cached Codex CLI 0.167.0-alpha.3.2 returned an email and workspace ID without the user ID required by the switcher. The bundled 0.179.0-alpha.5.1 client returned all three and confirmed the active session. This explains why the previous build could show cached percentages, mark every row offline and stop before requesting a desktop quit.
+
+An explicit CLI setting still takes priority. Otherwise the switcher uses the bundled client and reserves the local cache for a missing or inaccessible executable. Incomplete replies never count as a signed-out account. The switcher keeps all identity checks in place.
+
+- 232 offline checks passed, including client selection, partial replies, login state, stale data recovery and profile transfer. The seven-row layout was also exercised with a visible status message.
+- The ignored-command fixture reproduced the quit timeout when another window held focus. The fallback now invokes the original window’s menu directly. Keyboard input still requires foreground ownership. The menu and ignored-command tests completed in 1.16 s and 1.97 s respectively. The refusal test kept both original profiles.
+- A local read-only check verified distinct identities and both meters for every saved profile. To repeat it on your own PC, run `.\Build.ps1 read-only` followed by `.\Verify.exe --meters-only` in the ProfileSwitcher folder. This asks Codex for account and usage information. It prints aggregate counts and does not send model prompts, change the desktop account or open a login page.
+- A real restart and a metered turn remain separate manual checks. Save work and end live voice sessions first.
+
+## Previous merge build
 
 Neither the transfer commits nor the session controls changed the quit routine. The prior routine could open File before sending input, restore an already maximized window and repeat the shortcut after dispatch. The timeout means a desktop process was still detected. It does not identify what prevented exit.
 

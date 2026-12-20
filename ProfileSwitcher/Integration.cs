@@ -11,17 +11,21 @@ using System.Windows.Threading;
 namespace AccountDesk {
 partial class Desk {
  public static void CheckLive(){
-  var s=new Service();var data=new Board();var t=Stopwatch.StartNew();
+  var s=new Service();var t=Stopwatch.StartNew();
   var ids=Paths.Slots();var unique=new System.Collections.Generic.HashSet<string>();
+  int identity=0,usage=0,missing=0,unknown=0,expired=0;
   foreach(int i in ids){
-    var start=Stopwatch.StartNew();
-    var a=s.Read(i,CancellationToken.None,true,true);
-    Console.WriteLine("Slot "+i+" read="+a.Loaded+" verified="+a.Ready+" stats="+(a.TokenReport.Length>0)+" elapsedMs="+start.ElapsedMilliseconds);
-    if(!a.Ready||!unique.Add(a.Key))throw new Exception("identity or status issue");
-    data.Accept(Board.Key(i),a,true,Board.Changed(i),Data.Now);
-    data.For(a).Stats=a.TokenReport;data.For(a).LastStats=Data.Now;
+    var a=s.Read(i,CancellationToken.None);
+    if(a.IdentityReady&&unique.Add(a.Key))identity++;
+    if(a.Ready&&a.Short.Remaining.HasValue&&a.Week.Remaining.HasValue)usage++;
+    if(Client.ClientIssue(a.Problem))missing++;
+    if(Client.LoginRequired(a.Problem))expired++;
+    if(a.Ready&&!a.Allowed.HasValue)unknown++;
   }
-  Console.WriteLine("All profiles including stats ms="+t.ElapsedMilliseconds);
+  Console.WriteLine("Profiles {0}, unique verified {1}, both meters {2}, client issues {3}, sign-in required {4}, unknown allowance {5}, total {6} ms",
+      ids.Length,identity,usage,missing,expired,unknown,t.ElapsedMilliseconds);
+  if(identity!=ids.Length||usage!=ids.Length)throw new DeskError("Some profiles need attention.");
+  if(Environment.GetCommandLineArgs().Contains("--meters-only"))return;
   foreach(int i in ids){
     var pi=IsolatedCli(s.Exe,i,Paths.Sandbox);pi.Arguments+=" login status";pi.RedirectStandardOutput=true;pi.RedirectStandardError=true;pi.CreateNoWindow=true;
     var start=Stopwatch.StartNew();

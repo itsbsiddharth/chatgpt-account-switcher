@@ -11,17 +11,30 @@ namespace AccountDesk {
 partial class Desk {
     public void Measure(Account[] accounts,bool options=false){
         cards=accounts;board=new Board{LocalTimes=options,ShowResets=options};
+        if(accounts.Length==4){
+            accounts[1].Short=new Meter{Remaining=100};
+            accounts[2].Short=new Meter{Remaining=100,Reset=Data.Now+4500};
+        }
         foreach(var a in accounts)board.Accept(Board.Key(a.Slot),a,true,1,Data.Now);
         var timer=Stopwatch.StartNew();
         Status("");Draw();var visual=(FrameworkElement)Content;visual.Measure(new Size(Width-16,Height-40));
         visual.Arrange(new Rect(0,0,Width-16,Height-40));visual.UpdateLayout();
         double dashboard=timer.Elapsed.TotalMilliseconds;
+        if(accounts.Length==4&&(!startAll.IsEnabled||!CanStart(accounts[1])||CanStart(accounts[2])
+            ||!CanSwitch(accounts[1])||CanSwitch(accounts[0])))throw new Exception("Incorrect account actions");
         BuildQuick();timer.Restart();FillQuick();
         var popup=(FrameworkElement)quick.Content;popup.Measure(new Size(quick.Width,quick.Height));
         popup.Arrange(new Rect(0,0,quick.Width,quick.Height));popup.UpdateLayout();
         double panel=timer.Elapsed.TotalMilliseconds;
         if(accounts.Length<=4 && (FindViewer(dashboardList).ScrollableHeight>0||FindViewer(popupList).ScrollableHeight>0))
             throw new Exception("Unnecessary scrolling");
+        if(accounts.Length==7){
+            Status("Checking sign-in...");
+            visual.Measure(new Size(Width-16,Height-40));
+            visual.Arrange(new Rect(0,0,Width-16,Height-40));visual.UpdateLayout();
+            if(FindViewer(dashboardList).ScrollableHeight>0)throw new Exception("Status obscures last account");
+            Status("");
+        }
         if(accounts.Length==4 && !board.LocalTimes){
             Status("");
             SavePreview(popup,quick.Width,quick.Height,@"..\switcher-quick.png");
@@ -119,7 +132,7 @@ static partial class Diagnostics {
         Blocks(()=>AccountTransfer.Parse("{\"tokens\":{}}"),"session file rejected");
         Blocks(()=>AccountTransfer.Create(target,new Account[0]),"nothing selected");
         var window=new Desk(true);
-        foreach(int count in new[]{1,3,4,10,50,100})window.Measure(Enumerable.Range(0,count).Select(Sim).ToArray());
+        foreach(int count in new[]{1,3,4,7,10,50,100})window.Measure(Enumerable.Range(0,count).Select(Sim).ToArray());
         window.Measure(Enumerable.Range(0,4).Select(Sim).ToArray(),true);
         window.Release();
     }

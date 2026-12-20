@@ -120,30 +120,41 @@ static class Paths {
             if(!p.WaitForExit(15000)){try{p.Kill();}catch{}throw new DeskError("Windows took too long to find ChatGPT. Try Refresh.");}
             string dir=output.Result.Trim();
             Data.Check(Path.IsPathRooted(dir) && Regex.IsMatch(dir,@"(?i)^[a-z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[0-9.]+_(x64|arm64)__2p2nqsd0c76g0$"),"Could not confirm the Microsoft Store package. Check the ChatGPT app and refresh.");
-            string configured=Environment.GetEnvironmentVariable("ACCOUNTDESK_CODEX_CLI");
-
-            // The Store package executable can be inaccessible to non-packaged
-            // apps on Windows. Prefer the installed per-user Codex CLI cache.
-            if(String.IsNullOrEmpty(configured)){
-                string bin=Path.Combine(Local,"OpenAI","Codex","bin");
-                if(Directory.Exists(bin)){
-                    configured=Directory.EnumerateDirectories(bin)
-                        .Select(x=>Path.Combine(x,"codex.exe"))
-                        .Where(File.Exists)
-                        .OrderByDescending(File.GetLastWriteTimeUtc)
-                        .FirstOrDefault();
-                }
-            }
-            if(!String.IsNullOrEmpty(configured) && Path.IsPathRooted(configured) && File.Exists(configured))return configured;
-            string exe=Path.Combine(dir,@"app\resources\codex.exe");
-            Data.Check(File.Exists(exe),"The bundled Codex client moved. Check for an app update.");
-            return exe;
+            return SelectClient(Environment.GetEnvironmentVariable("ACCOUNTDESK_CODEX_CLI"),
+                Path.Combine(dir,@"app\resources\codex.exe"),CachedClient);
         }
+    }
+
+    // The desktop package and its CLI ship together. A newer file timestamp
+    // in the per-user cache does not imply a compatible account/read schema.
+    internal static string SelectClient(string configured,string bundled,Func<string> fallback){
+        if(!String.IsNullOrEmpty(configured)&&Path.IsPathRooted(configured)&&File.Exists(configured))return configured;
+        if(File.Exists(bundled))return bundled;
+        return fallback();
+    }
+    internal static string CachedClient(){
+        var bin=Path.Combine(Local,"OpenAI","Codex","bin");
+        if(Directory.Exists(bin)){
+            var cached=Directory.EnumerateDirectories(bin).Select(x=>Path.Combine(x,"codex.exe"))
+                .Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            if(cached!=null)return cached;
+        }
+        throw new DeskError("Can't open the bundled Codex client. Check the desktop installation.");
     }
 }
 
 // All account data comes from Codex's own JSON-RPC methods. No browser cookies, JWT decoding or HTTP client.
 sealed class Client : IDisposable {
+    internal const string ExpiredMessage="Authentication expired. Sign in again.";
+    internal const string SignedOut="Sign in to this account to see usage.";
+    internal const string Incomplete="Codex returned incomplete account details. Check the client version.";
+    internal const string Unsupported="Codex could not confirm a single compatible desktop profile.";
+    internal static bool LoginRequired(string issue){
+        return issue==ExpiredMessage||issue==SignedOut;
+    }
+    internal static bool ClientIssue(string issue){
+        return issue==Incomplete||issue==Unsupported||issue=="Incomplete identity. Profile changes are disabled.";
+    }
     Process p; int seq; JavaScriptSerializer json=new JavaScriptSerializer(){MaxJsonLength=4194304};
     CancellationToken cancel;
     Map earlyCompletedTurn;
@@ -187,8 +198,8 @@ sealed class Client : IDisposable {
             var msg=Next(watch,22);
             if(method=="turn/start"&&msg.S("method")=="turn/completed")earlyCompletedTurn=msg.M("params");
             if(msg.N("id")!=id || msg.S("method")!="")continue;
-            if(msg.V("error")!=null && Expired(msg.M("error")))throw new DeskError("Authentication expired. Sign in again.");
-            if(msg.V("error")!=null)throw new DeskError("Codex could not complete "+method+". Check the connection or sign in again.");
+            if(msg.V("error")!=null && Expired(msg.M("error")))throw new DeskError(ExpiredMessage);
+            if(msg.V("error")!=null)throw new DeskError("Codex could not complete "+method+". Check the connection and try again.");
             return msg.M("result")??new Map();
         }
     }
@@ -282,12 +293,17 @@ class Account {
     public bool Ready {get{return IdentityReady && Loaded;}}
     public void Identify(Map read){
         var who=read.M("account");
-        if(who==null)return;
+        // Only an explicit null account means signed out. A missing field
+        // or partial reply must not invite replacing a saved profile.
+        if(who==null){
+            Data.Check(read!=null&&read.ContainsKey("account")&&read["account"]==null,Client.Incomplete);
+            return;
+        }
         Data.Check(who.S("type")=="chatgpt","Only ChatGPT sign-ins are supported.");
         Name=who.S("email");Plan=who.S("planType");
         string uid=read.S("userId");AccountId=read.M("workspaceRouting").S("chatgptAccountId");
         if(Name!="" && uid!="" && AccountId!="")Key=Data.Fingerprint(uid+"|"+AccountId);
-        Data.Check(Known,"Incomplete identity. Profile changes are disabled.");
+        Data.Check(Known,Client.Incomplete);
     }
     public void Limits(Map r){
         Data.Check(r.S("accountId")!="" && r.S("accountId")==AccountId,"Usage identity changed. Refresh before switching.");

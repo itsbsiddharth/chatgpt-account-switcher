@@ -28,7 +28,7 @@ static class Lab {
     string display=File.ReadAllText(Path.Combine(Environment.CurrentDirectory,"default","auth.json"));
     if(display!="demo1" && display!="demo2")throw new Exception("invalid fixture");
     foreach(string name in new[]{"Review your account details","Email",display+"@example.com","Plan"})box.Children.Add(new TextBlock{Text=name});
-    var window=new Window{Content=box,Title="ChatGPT Account Switcher test fixture",Width=210,Height=142,Top=20,Left=20,ShowActivated=true,ShowInTaskbar=true,Opacity=0.15};
+    var window=new Window{Content=box,Title="ChatGPT Account Switcher test fixture",Width=210,Height=142,Top=20,Left=20,ShowActivated=onlyKeyboard,ShowInTaskbar=true,Opacity=0.15};
     Action close=()=>{File.WriteAllText(Path.Combine(Environment.CurrentDirectory,"exit-"+display),onlyKeyboard?"shortcut":"menu");window.Close();};
     quit.Click+=delegate{if(!refuse)close();};
     window.PreviewKeyDown+=delegate(object sender,KeyEventArgs e){
@@ -56,6 +56,7 @@ static class Lab {
      File.WriteAllText(Paths.Auth(0),"demo1");File.WriteAllText(Paths.Auth(1),"demo2");
      var service=new Service();var first=Profile(0);var selected=Profile(1);
      Launch();int original=Child.Id;
+     if(IgnoreFirst)Console.WriteLine("Ignored accelerator, fixture foreground = "+(WindowCheck.GetForegroundWindow()==Child.MainWindowHandle));
      if(!WindowCheck.Match(first.Name,selected.Name)||WindowCheck.Match(selected.Name,first.Name))throw new Exception("initial fixture verification");
      var timer=Stopwatch.StartNew();bool installed=false;
      try{

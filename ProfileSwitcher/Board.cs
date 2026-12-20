@@ -46,7 +46,12 @@ class Board {
     if(b==null||b.Items==null||b.Order==null||b.Labels==null||b.Items.Values.Any(v=>v==null||v.Trend==null))throw new IOException();
     if(b.ToConnect==null)b.ToConnect=new Dictionary<string,string>();
     foreach(var key in b.Items.Keys.Where(k=>!k.StartsWith("codex.",StringComparison.Ordinal)).ToArray())b.Items.Remove(key);
-    foreach(var v in b.Items.Values){v.Verified=false;v.Next=0;if(v.Last!=null)v.Last.Compatible=false;}
+    // Startup shows historical readings while the new client checks each
+    // profile. Cached errors should never prompt someone to replace a login.
+    foreach(var v in b.Items.Values){
+        v.Verified=false;v.Next=0;v.Issue="";
+        if(v.Last!=null){v.Last.Compatible=false;v.Last.Problem="";}
+    }
     return b;
    }catch{failed=true;try{File.Move(path,path+"."+Guid.NewGuid().ToString("N")+".bad");}catch{}}
   }

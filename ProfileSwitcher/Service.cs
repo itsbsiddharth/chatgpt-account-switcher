@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.ComponentModel;
 using System.Linq;
 using System.Text;
 using System.Diagnostics;
@@ -26,6 +27,19 @@ class Service {
 #else
     public Service(){Exe=Paths.Resolve();}
 #endif
+    Client OpenClient(int slot,CancellationToken token){
+        try{return new Client(Exe,slot,token);}
+        catch(Win32Exception e){
+            // Windows may deny direct execution from the Store package.
+            // Never fall back after a protocol, network or sign-in failure.
+            if(e.NativeErrorCode!=5||Exe.IndexOf(@"\WindowsApps\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)<0)throw;
+            token.ThrowIfCancellationRequested();
+            var fallback=Paths.CachedClient();
+            var client=new Client(fallback,slot,token);
+            Exe=fallback;
+            return client;
+        }
+    }
     static void Identity(Account a, Client c){
         a.Identify(c.Call("account/read",new {refreshToken=false}));
         if(!a.Known)return;
@@ -48,18 +62,18 @@ class Service {
             if(reuse){
                 long stamp=Board.Changed(0);
                 if(visibleUsage!=null&&stamp!=visibleUsageStamp)CloseVisibleUsageReader();
-                if(visibleUsage==null){visibleUsage=new Client(Exe,i,ct);visibleUsageStamp=stamp;}
+                if(visibleUsage==null){visibleUsage=OpenClient(i,ct);visibleUsageStamp=stamp;}
                 c=visibleUsage;c.SetCancellation(ct);
-            }else c=new Client(Exe,i,ct);
+            }else c=OpenClient(i,ct);
             {
                 Identity(a,c);
-                if(!a.Known){a.Problem="Sign in to this account to see usage.";return a;}
+                if(!a.Known){a.Problem=Client.SignedOut;return a;}
                 if(meter)a.Limits(c.Call("account/rateLimits/read",new {}));
                 if(meter && stats && a.Loaded){
                     try{a.TokenReport=Desk.StatsText(c.Call("account/usage/read",new {}));}
                     catch(OperationCanceledException){throw;}catch{}
                 }
-                if(!a.Compatible || !a.Present)a.Problem="Different sign-in storage detected. Switching is off.";
+                if(!a.Compatible || !a.Present)a.Problem=Client.Unsupported;
             }
         }catch(OperationCanceledException){throw;}
         catch(Exception e){a.Problem=Data.Note(e);}
@@ -78,7 +92,7 @@ class Service {
     }
     public bool StartSession(Account expected,CancellationToken token){
         Paths.Plain(Paths.Dir(expected.Slot));Paths.Plain(Paths.Auth(expected.Slot));
-        using(var client=new Client(Exe,expected.Slot,token)){
+        using(var client=OpenClient(expected.Slot,token)){
             var fresh=new Account{Slot=expected.Slot,Present=File.Exists(Paths.Auth(expected.Slot))};
             Identity(fresh,client);
             Data.Check(fresh.IdentityReady&&fresh.Key==expected.Key,"The account changed. Refresh first.");
@@ -92,7 +106,7 @@ class Service {
         Data.Check(slot>0,"Add accounts only in separate profiles.");
         Paths.Plain(Paths.Dir(slot));Directory.CreateDirectory(Paths.Dir(slot));Paths.Plain(Paths.Auth(slot));
         Data.Check(replace==File.Exists(Paths.Auth(slot)),"The profile changed. Refresh before signing in.");
-        using(var c=new Client(Exe,slot,token)){
+        using(var c=OpenClient(slot,token)){
             if(!replace){
                 var who=c.Call("account/read",new {refreshToken=false});
                 Data.Check(who.V("account")==null,"That profile already has a sign-in. Refresh first.");
@@ -102,14 +116,14 @@ class Service {
     }
     public void Remove(Account a,CancellationToken token) {
         Data.Check(a.Slot>0 && a.Known && a.Compatible && a.Present,"Cannot confirm this profile. Sign in again first.");
-        using(var c=new Client(Exe,a.Slot,token)){
+        using(var c=OpenClient(a.Slot,token)){
             var now=new Account();Identity(now,c);
             Data.Check(now.Key==a.Key && now.Compatible,"Profile changed. Refresh before signing out.");
             c.Call("account/logout",new {});
         }
     }
     public Map Stats(Account a,CancellationToken token){
-        using(var c=new Client(Exe,a.Slot,token)){
+        using(var c=OpenClient(a.Slot,token)){
             var fresh=new Account();fresh.Identify(c.Call("account/read",new {refreshToken=false}));
             Data.Check(fresh.Known && fresh.Key==a.Key,"Login changed. Refresh to see the current account.");
             return c.Call("account/usage/read",new {});
@@ -156,7 +170,8 @@ class Service {
         var account=Read(slot,token,meter);
         stamp=Board.Changed(slot);
         Data.Check(account.IdentityReady&&account.Key==expected&&(!meter||account.Loaded),
-            "Could not confirm a sign-in. Check the account or connection before switching.");
+            !String.IsNullOrEmpty(account.Problem)?account.Problem:
+            "Could not match the selected profile. Your account is unchanged.");
         if(before!=stamp){
             var identity=Read(slot,token,false);
             Data.Check(identity.IdentityReady&&identity.Key==expected&&Board.Changed(slot)==stamp,

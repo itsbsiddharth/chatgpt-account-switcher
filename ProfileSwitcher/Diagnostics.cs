@@ -13,10 +13,45 @@ static partial class Diagnostics {
     static void Blocks(Action action,string label){try{action();}catch(DeskError){n++;return;}throw new Exception("FAIL "+label);}
     static Account Sim(int i) {return new Account{Slot=i,Name="profile"+(i+1)+"@example.com",Key="a"+i,Plan="plus",Present=true,Compatible=true,Allowed=true,Loaded=true,
       Short=new Meter{Remaining=Math.Max(0,73-i*26),Reset=Data.Now+15740-i%3*5000},Week=new Meter{Remaining=45-i*15%44,Reset=Data.Now+364930-i%3*80000},Passes=i.ToString(),Credit="0",Checked=Data.Now};}
+    static void ClientCompatibility(string tmp){
+        var bundled=Path.Combine(tmp,"bundled.exe");var cache=Path.Combine(tmp,"cached.exe");
+        File.WriteAllText(bundled,"fixture");File.WriteAllText(cache,"fixture");
+        Func<string> fallback=()=>cache;
+        Ok(Paths.SelectClient(null,bundled,()=>{throw new Exception("cache unexpectedly inspected");})==bundled,
+            "bundled CLI wins without inspecting cache");
+        Ok(Paths.SelectClient("missing",bundled,fallback)==bundled,"invalid override ignored");
+        Ok(Paths.SelectClient(cache,bundled,fallback)==cache,"explicit CLI setting");
+        Ok(Paths.SelectClient(null,Path.Combine(tmp,"missing"),fallback)==cache,"unavailable package fallback");
+        var partial=new Map{{"account",new Map{{"type","chatgpt"},{"email","fixture@example.com"}}},
+            {"workspaceRouting",new Map{{"chatgptAccountId","workspace"}}}};
+        var a=new Account();
+        Blocks(()=>a.Identify(partial),"old client omits user ID");
+        Ok(!a.Known,"email alone never identifies profile");
+        Blocks(()=>a.Identify(new Map()),"missing account field isn't signed out");
+        var empty=new Account();empty.Identify(new Map{{"account",null}});
+        Ok(!empty.Known,"explicitly signed out");
+        partial["userId"]="demo";
+        a.Identify(partial);
+        Ok(a.Known&&a.Key==Data.Fingerprint("demo|workspace"),"bundled identity format");
+        var state=new ProviderState{Last=a,Issue=Client.Incomplete};
+        Ok(Desk.StateFor(a,state,Data.Now,"")=="Client issue"&&!Client.LoginRequired(state.Issue),
+            "incomplete reply is a client issue");
+        state.Issue="Codex timed out.";
+        Ok(Desk.StateFor(a,state,Data.Now,"")=="Check failed"&&!Client.LoginRequired(state.Issue),"timeout does not ask for login");
+        state.Issue=Client.ExpiredMessage;
+        Ok(Desk.StateFor(a,state,Data.Now,"")=="Sign-in needed"&&Client.LoginRequired(Client.SignedOut),"actual login errors");
+        var board=new Board();var saved=Sim(1);
+        board.Accept(Board.Key(1),saved,true,23,Data.Now);
+        board.Accept(Board.Key(1),new Account{Slot=1,Problem=Client.Incomplete},true,23,Data.Now);
+        Ok(board.For(saved).Last==saved&&!board.For(saved).Verified,"missing fields preserve prior reading as historical");
+        board.Accept(Board.Key(1),saved,true,23,Data.Now);
+        Ok(Board.Fresh(board.For(saved),Data.Now)&&board.For(saved).Issue=="","fresh reply clears the client error");
+    }
     static void Fixture(){
         string tmp=Path.GetFullPath(Path.Combine("..","fixture-"+Guid.NewGuid().ToString("N")));
         Paths.Root=Path.Combine(tmp,"profiles");Paths.Default=Path.Combine(tmp,"default");
         Directory.CreateDirectory(Paths.Default);Paths.Prepare();
+        ClientCompatibility(tmp);
         for(int k=0;k<3;k++){Directory.CreateDirectory(Paths.Dir(k));File.WriteAllText(Paths.Auth(k),"test-"+k);}
         Func<int,string> read=i=>File.ReadAllText(Paths.Auth(i));
         Service.VerifiedExchange(1,()=>read(0)=="test-1" && read(1)=="test-0",()=>true);

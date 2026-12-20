@@ -8,7 +8,7 @@ Switch between ChatGPT and Codex accounts on Windows. Press **Ctrl + Alt + U** t
 
 Windows 10 or 11 x64 · Requires the Microsoft Store **OpenAI.Codex** desktop package and a file-based ChatGPT sign-in. Independent beta, unaffiliated with OpenAI.
 
-> The v0.1.1 downloads predate the quit fix, PC transfer and reset alerts. To use these changes now, [build from source](#build-from-source).
+> The v0.1.1 downloads predate the Codex client and quit fixes, PC transfer and reset alerts. To use these changes now, [build from source](#build-from-source).
 
 ![Quick view showing four example accounts and their usage](docs/quick-view.png)
 
@@ -56,7 +56,7 @@ The file carries no passwords, login tokens, chats or usage history. Older `.lay
 
 ## Five-hour sessions
 
-**Start session** requests a short, temporary Codex turn for one account. **Start all sessions** checks the dashboard list and processes eligible accounts one at a time. Each turn consumes ordinary model usage. The cost varies by model. Neither button changes the desktop account or adds allowance.
+**Start session** requests a short, temporary Codex turn for one account. **Start all sessions** shows how many distinct accounts are ready and processes them one at a time. Hover over a disabled **Start session** for the reason. Each turn consumes ordinary model usage. The cost varies by model. Neither button changes the desktop account or adds allowance.
 
 The switcher checks identity and usage again before sending a turn. It skips duplicate entries, stale or incompatible profiles, missing or disallowed ordinary usage, exhausted or unknown weekly allowance and attempts within the last two minutes. The five-hour meter must show 100% with no reset, an elapsed reset on recheck, or a reset almost exactly five hours from the reading. That last case can be ambiguous.
 
@@ -68,7 +68,9 @@ For automatic alerts, turn on **Settings → Notify when five-hour usage resets*
 
 - **No account appears** — Confirm the Store desktop app is installed and signed in. Browser-only sessions, API keys, custom Codex homes and keyring storage are unsupported.
 - **ChatGPT stays open** — Check for a dialog or unfinished task. If only the tray remains, use its Quit command. Close independent Codex terminal or editor sessions when safe and retry. The switcher never force-quits ChatGPT.
-- **Sign-in needed** — Use **Sign in** for that profile. If the wrong account appears after a restart, stop and confirm the email in ChatGPT settings.
+- **Client issue** — Codex could not confirm the profile. Update the switcher and restart it from the tray. The switcher prefers the desktop app’s bundled client. An older command-line client may omit required identity information even when you’re signed in.
+- **Last known** — The app is displaying a previous reading while it checks again. You can open account details for the most recent error.
+- **Sign-in needed** — Codex reported a signed-out or expired session. Use **Sign in** for that saved profile. If the wrong account appears after a restart, stop and confirm the email in ChatGPT settings.
 
 Desktop updates can affect switching. The app attempts to restore window placement. ChatGPT controls access to projects, history and drafts. See [what was tested](docs/verification.md).
 
@@ -101,4 +103,4 @@ try {
 } finally { Pop-Location }
 ~~~
 
-[Third-party notices](ProfileSwitcher/NOTICES.txt)
+[Feature history](docs/feature-history.md) · [Third-party notices](ProfileSwitcher/NOTICES.txt)

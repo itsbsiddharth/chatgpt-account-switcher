@@ -137,7 +137,7 @@ partial class Desk : Window {
         reconnect=Button("",()=>PendingAccounts(this),false,true);
         reconnect.Visibility=Visibility.Collapsed;
         startAll=Button("Start all sessions",()=>StartSessions(cards),true);
-        startAll.ToolTip="Start only eligible five-hour windows with one minimal Codex request per account.";
+        ToolTipService.SetShowOnDisabled(startAll,true);
         var bottom=Stack(Space(6),Pair(Row(add,reconnect),startAll));
         DockPanel.SetDock(bottom,Dock.Bottom);content.Children.Add(bottom);
         dashboardList=VirtualList(rows);content.Children.Add(dashboardList);
@@ -219,12 +219,14 @@ partial class Desk : Window {
           (x.Name.StartsWith(local+"@",StringComparison.OrdinalIgnoreCase)||String.Equals(x.Name,local,StringComparison.OrdinalIgnoreCase)))?a.Name:local;
     }
     string NameFor(Account a){string alias;board.Labels.TryGetValue(a.Key,out alias);return ShortAccountName(a,cards,board.FullEmail,alias);}
-    static string StateFor(Account a,ProviderState s,long now,string pending){
+    internal static string StateFor(Account a,ProviderState s,long now,string pending){
         if(a.Slot==0&&pending!="")return a.Key==pending?"Checking sign-in…":"Sign-in changed";
-        if(s.Issue.IndexOf("expired",StringComparison.OrdinalIgnoreCase)>=0||s.Issue.StartsWith("Sign in",StringComparison.OrdinalIgnoreCase))return "Sign-in needed";
-        if(s.Issue!="")return "Offline";
+        if(Client.LoginRequired(s.Issue))return "Sign-in needed";
+        if(Client.ClientIssue(s.Issue))return "Client issue";
+        if(s.Issue!="")return a.Loaded?"Last known":"Check failed";
         if(!a.Loaded)return a.Known?"Checking usage…":"Connecting…";
         if(!Board.Fresh(s,now))return "Last known";
+        if(!a.IdentityReady)return "Client issue";
         if(a.Slot==0)return "Active";
         return "";
     }
@@ -249,8 +251,11 @@ partial class Desk : Window {
         var track=new Border{CornerRadius=new CornerRadius(1.5),Background=Color(Track)};
         Grid.SetColumnSpan(track,2);line.Children.Add(track);
         if(pct>0)line.Children.Add(new Border{CornerRadius=new CornerRadius(1.5),Background=Color(!fresh?Quiet:pct<=15?Warning:Accent)});
-        bool local=board.LocalTimes&&meter.Reset.HasValue;
-        var cell=local?Stack(Pair(value,count),line,Text(DateTimeOffset.FromUnixTimeSeconds(meter.Reset.Value).ToLocalTime().ToString("d MMM \u00b7 "+System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern),11,Quiet)):Stack(value,line,count);
+        var cell=board.LocalTimes
+            ?Stack(Pair(value,count),line,Text(meter.Reset.HasValue
+                ?Data.Local(meter.Reset.Value).ToString("d MMM \u00b7 "+System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern)
+                :"No reset time",11,Quiet))
+            :Stack(value,line,count);
         if(meter.Reset.HasValue)cell.ToolTip="Resets "+DateTimeOffset.FromUnixTimeSeconds(meter.Reset.Value).ToLocalTime().ToString("ddd, d MMM · h:mm:ss tt");
         count.Tag=meter;
         (compact?quickTimers:timers).Add(new WeakReference(count));
@@ -266,15 +271,17 @@ partial class Desk : Window {
         }
     }
     FrameworkElement AccountRow(Account a,bool compact) {
-        var s=board.For(a);bool active=a.Slot==0&&board.Pending==""&&a.Known;
+        var s=board.For(a);
         bool fresh=Board.Fresh(s,Data.Now);
         string state=StateFor(a,s,Data.Now,board.Pending);
+        bool active=state=="Active";
         string name=NameFor(a);
         string plan=String.IsNullOrEmpty(a.Plan)?"":Char.ToUpperInvariant(a.Plan[0])+a.Plan.Substring(1);
         string label=String.Join("  ·  ",new[]{plan,state,compact?"":Board.TurnEvidence(s,Data.Now),board.ShowResets&&a.Passes!="\u2014"?a.Passes+(a.Passes=="1"?" reset":" resets"):""}.Where(x=>x!=""));
         var display=Text(name,compact?13:15,TextColor,true);
         display.ToolTip=a.Name;
-        var info=Text(label,11,state=="Active"?Confirmed:Quiet);
+        var info=Text(label,11,active?Confirmed:state=="Client issue"||state=="Sign-in needed"?Warning:Quiet);
+        info.ToolTip=String.IsNullOrEmpty(s.Issue)?label:s.Issue;
         UIElement caption=info;
         if(active)caption=Row(new System.Windows.Shapes.Ellipse{Width=5,Height=5,Fill=Color(Confirmed),VerticalAlignment=VerticalAlignment.Center},Gutter(5),info);
         var nameRow=Stack(display,Space(3),caption);
@@ -287,16 +294,25 @@ partial class Desk : Window {
         }
         Button action;
         if(a.Slot==0)action=Button("Open",Data.LaunchDesk);
-        else if(state=="Sign-in needed"||a.Present&&!a.Known&&s.Issue!="")action=Button("Sign in",()=>Connect(a));
+        else if(Client.LoginRequired(s.Issue)){
+            action=Button("Sign in",()=>Connect(a));action.IsEnabled=!working&&queued==null;
+        }
         else{action=Button("Switch",()=>Switch(a));action.IsEnabled=CanSwitch(a);action.ToolTip="Restarts ChatGPT using this account";}
+        if(!action.IsEnabled&&s.Issue!=""){
+            action.ToolTip=s.Issue;ToolTipService.SetShowOnDisabled(action,true);
+        }
         if(compact)action.FontSize=12;
         UIElement actions=action;
         if(!compact){
-            var start=Button("Start session",()=>StartSessions(new[]{a}));
-            start.IsEnabled=CanStart(a);
-            start.ToolTip=CanStart(a)?"Uses one minimal request to start a five-hour window.":SessionStartStatus(a);
+            bool eligible=CanStart(a);
+            var start=Button("Start session",()=>StartSessions(new[]{a}),false,!eligible);
+            start.Margin=new Thickness(0,0,5,0);
+            start.FontSize=12;start.Padding=new Thickness(7,6,7,6);
+            action.Width=70;
+            start.IsEnabled=eligible;
+            start.ToolTip=start.IsEnabled?"Uses one minimal request to start a five-hour window.":SessionStartStatus(a);
             ToolTipService.SetShowOnDisabled(start,true);
-            actions=Row(start,Gutter(5),action);
+            actions=Pair(start,action);
         }
         var body=Columns(nameRow,MeterCell(a.Short,fresh,compact),MeterCell(a.Week,fresh,compact),actions,compact);
         body.MinHeight=RowHeight(compact)-1;
@@ -321,18 +337,25 @@ partial class Desk : Window {
         reconnect.Content="Finish sign-in ("+board.ToConnect.Count+")";
         reconnect.IsEnabled=!working&&queued==null;
         add.IsEnabled=!working&&queued==null;
-        startAll.IsEnabled=cards.Any(CanStart);
-        if(fittedCount!=cards.Length){
-            fittedCount=cards.Length;
-            Height=Math.Min(MaxHeight,194+RowHeight(false)*Math.Max(1,cards.Length));
-            var work=SystemParameters.WorkArea;
-            if(WindowState==WindowState.Normal&&!Double.IsNaN(Top)&&Top>=work.Top&&Top<work.Bottom)
-                Top=Math.Max(work.Top,Math.Min(Top,work.Bottom-Height-6));
-        }
+        int ready=cards.Where(CanStart).Select(a=>a.Key).Distinct().Count();
+        startAll.IsEnabled=ready>0;
+        startAll.Content=ready>0?"Start all sessions ("+ready+")":"Start all sessions";
+        startAll.ToolTip=ready>0?"One short Codex request per eligible account. Uses regular allowance.":
+            "No eligible accounts right now. Hover over Start session for details.";
+        FitAccounts();
         renderSerial++;timers.Clear();
         UpdateRows(rows,false);
         settings.IsEnabled=!working;
         if(quick!=null&&quick.IsVisible)FillQuick();
+    }
+    void FitAccounts(){
+        if(fittedCount!=cards.Length){
+            fittedCount=cards.Length;
+            Height=Math.Min(MaxHeight,194+RowHeight(false)*Math.Max(1,cards.Length)+(footer.Visibility==Visibility.Visible?40:0));
+            var work=SystemParameters.WorkArea;
+            if(WindowState==WindowState.Normal&&!Double.IsNaN(Top)&&Top>=work.Top&&Top<work.Bottom)
+                Top=Math.Max(work.Top,Math.Min(Top,work.Bottom-Height-6));
+        }
     }
     void FillQuick(){
         if(quickRendered==renderSerial)return;
@@ -350,7 +373,11 @@ partial class Desk : Window {
     }
     string SessionStartStatus(Account a){
         if(working||queued!=null)return "Another operation is running.";
-        if(!Board.Fresh(board.For(a),Data.Now))return "Waiting for a fresh usage reading.";
+        if(board.Pending!="")return "Waiting for the desktop account check.";
+        var state=board.For(a);
+        if(state.Issue!="")return state.Issue;
+        if(!Board.Fresh(state,Data.Now))return "Waiting for a fresh usage reading.";
+        if(!a.IdentityReady)return Client.Unsupported;
         if(Data.Now-board.For(a).SessionStartAttempt<120)return "A session request was recently attempted. Wait for the meter to refresh.";
         if(a.Allowed==null||a.Week.Remaining==null)return "Waiting for confirmed ordinary allowance.";
         if(a.Allowed==false||a.Week.Remaining<=0)return "No ordinary weekly allowance available.";
@@ -380,11 +407,19 @@ partial class Desk : Window {
     }
     bool CanSwitch(Account a){
         if(working||queued!=null||a.Slot<=0||!a.Known||!a.Present||cards.Length==0||!cards[0].Known||!cards[0].Present)return false;
-        return a.Key!=cards[0].Key&&StateFor(a,board.For(a),Data.Now,board.Pending)!="Sign-in needed";
+        return a.Key!=cards[0].Key&&CanRecheck(a)&&CanRecheck(cards[0]);
+    }
+    bool CanRecheck(Account account){
+        var state=board.For(account);
+        return !Client.LoginRequired(state.Issue)&&(!state.Verified||account.IdentityReady);
     }
     void Status(string value,bool alert=false){
         status.Text=value;status.ToolTip=value;status.Foreground=Color(alert?Warning:Quiet);
-        footer.Visibility=value==""&&stop.Visibility!=Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
+        var visibility=value==""&&stop.Visibility!=Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
+        if(footer.Visibility!=visibility){
+            footer.Visibility=visibility;
+            fittedCount=-1;FitAccounts();
+        }
     }
     void Notify(string title,string body){
         if(tray!=null){tray.BalloonTipTitle=title;tray.BalloonTipText=body;tray.ShowBalloonTip(3500);}
@@ -408,7 +443,8 @@ partial class Desk : Window {
         var state=board.For(a);
         string last=a.Checked>0?Data.Date(a.Checked):"—";
         var alias=Input(board.Labels.ContainsKey(a.Key)?board.Labels[a.Key]:"",60,214);
-        var order=Input(board.Rank(a).ToString(),6,77);
+        var order=Input(board.Order.ContainsKey(a.Key)&&board.Rank(a)!=9999?board.Rank(a).ToString():"",6,77);
+        order.ToolTip="Leave blank for automatic order.";
         var stack=Stack(Text(a.Name,15,TextColor,true),Space(9),
             Para("5-hour reset     "+Data.Date(a.Short.Reset)+"\nWeekly reset     "+Data.Date(a.Week.Reset)+
             "\nAvailable resets     "+a.Passes+"\nCredits     "+a.Credit+"\nLast usage check     "+last,13),
@@ -417,16 +453,20 @@ partial class Desk : Window {
         if(!String.IsNullOrEmpty(a.Other))stack.Children.Add(Para(a.Other));
         if(!String.IsNullOrEmpty(state.Stats))stack.Children.Add(Para(state.Stats));
         if(state.Issue!="")stack.Children.Add(Para(state.Issue,12,Warning));
+        else if(!String.IsNullOrEmpty(a.Problem))stack.Children.Add(Para(a.Problem,12,Warning));
         stack.Children.Add(Space(10));stack.Children.Add(Pair(Stack(Text("Display name",12,Quiet),Space(4),alias),
             Stack(Text("Order",12,Quiet),Space(4),order)));stack.Children.Add(Space(14));
         var dialog=Dialog(this,"Account details",stack,440);
         var actions=Row();
-        if(a.Slot>0){
-            actions.Children.Add(Button("Sign in again",()=>{dialog.Close();Connect(a);},false,true));
+        if(a.Slot>0&&Client.LoginRequired(state.Issue)){
+            actions.Children.Add(Button("Sign in",()=>{dialog.Close();Connect(a);},false,true));
         }
         stack.Children.Add(Pair(actions,Button("Done",()=>{
-            int rank;if(!Int32.TryParse(order.Text,out rank)||rank<0){order.Focus();return;}
-            board.Labels[a.Key]=alias.Text.Trim();board.Order[a.Key]=rank;Save();Render();dialog.Close();
+            int rank;
+            if(String.IsNullOrWhiteSpace(order.Text))board.Order.Remove(a.Key);
+            else if(Int32.TryParse(order.Text,out rank)&&rank>=0)board.Order[a.Key]=rank;
+            else{order.Focus();return;}
+            board.Labels[a.Key]=alias.Text.Trim();Save();Render();dialog.Close();
         },true)));
         dialog.ShowDialog();
     }
