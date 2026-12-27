@@ -2,6 +2,8 @@
 
 Switch between ChatGPT and Codex accounts on Windows. Press **Ctrl + Alt + U** to see how much of each account’s five-hour and weekly allowance is left.
 
+[Try the account switcher demo](https://chatgpt-account-switcher.vercel.app/)
+
 ## [Download for Windows x64 ↓](https://github.com/itsbsiddharth/chatgpt-account-switcher/releases/latest/download/ChatGPT-Account-Switcher-Setup.exe)
 
 [Portable version](https://github.com/itsbsiddharth/chatgpt-account-switcher/releases/latest/download/ChatGPT-Account-Switcher.exe) · [Release notes and checksums](https://github.com/itsbsiddharth/chatgpt-account-switcher/releases/latest) · [Report a bug](https://github.com/itsbsiddharth/chatgpt-account-switcher/issues)
