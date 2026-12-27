@@ -96,3 +96,11 @@ header::before {
 @media(max-width:530px) {
   header::before { bottom:403px; width:65px; left:82% }
 }
+#accounts[aria-busy="true"] button { cursor:wait; opacity:.65 }
+@media(max-width:380px) {
+  .title span { display:none }
+}
+@media(pointer:coarse) {
+  button { min-height:44px }
+  .portable { padding-block:12px }
+}

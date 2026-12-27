@@ -19,7 +19,7 @@
   <div class="intro">
     <p class="label">Windows 10 &amp; 11 · x64 · Beta</p>
     <h1>Switch accounts.<br><em>Skip the sign-out.</em></h1>
-    <p>See how much usage each account has left.<br>Switch ChatGPT and Codex from the tray.</p>
+    <p>See how much of each limit remains.<br>Switch ChatGPT and Codex accounts from the Windows tray.</p>
     <div class="links">
       <a class="download" href="https://github.com/itsbsiddharth/chatgpt-account-switcher/releases/latest/download/ChatGPT-Account-Switcher-Setup.exe"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 0h7.4v7.4H0zm8.6 0H16v7.4H8.6zM0 8.6h7.4V16H0zm8.6 0H16V16H8.6z"/></svg>Download for Windows</a>
       <a class="portable" href="https://github.com/itsbsiddharth/chatgpt-account-switcher/releases/latest/download/ChatGPT-Account-Switcher.exe">Portable .exe ↓</a>
@@ -30,16 +30,16 @@
     <div class="grid columns"><span>Account</span><span>5 hours</span><span>Weekly</span></div>
     <div id="accounts"></div>
     <noscript>Enable JavaScript to try the simulated account switcher.</noscript>
-    <div class="status"><b>Demo</b><span role="status">Try Switch on a sample account.</span></div>
+    <div class="status"><b>Demo</b><span role="status">Choose Switch to try a sample account.</span></div>
   </section>
 </header>
 <main id="setup">
   <p class="label">Getting started</p>
-  <h2>From sign-in to <em>Switch.</em></h2>
+  <h2>Set up in <em>three steps.</em></h2>
   <ol>
-    <li><h3>Sign in on Windows</h3>Use the Microsoft Store OpenAI.Codex desktop app with a file-based ChatGPT sign-in. Browser sessions and API keys won’t work.</li>
+    <li><h3>Sign in to ChatGPT</h3>Open the desktop app from the Microsoft Store (OpenAI.Codex) and sign in. The switcher requires file-based sign-in. Browser sessions and API keys won’t work.</li>
     <li><h3>Add your accounts</h3>Run the installer or portable app. Choose <strong>+ Add account</strong> on the dashboard and sign in through OpenAI for each profile.</li>
-    <li><h3>Press Ctrl + Alt + U</h3>Compare remaining usage and reset times in Quick view. Save drafts and finish running tasks before clicking <strong>Switch</strong>.</li>
+    <li><h3>Press Ctrl + Alt + U</h3>Check how much of each limit remains and when it resets. Save drafts and finish running tasks before clicking <strong>Switch</strong>.</li>
   </ol>
   <details open><summary>What changes when I switch?</summary>The switcher asks ChatGPT to quit, waits for it to close, changes the default Codex sign-in and reopens ChatGPT. Codex terminals using that sign-in are affected too. Check the active account before starting sensitive work.</details>
   <details><summary>Where are my profiles stored?</summary>Sign-in files stay on your PC in the default .codex folder and under %LOCALAPPDATA%\AccountDesk. They contain sensitive credentials. Keep both folders private. Removing the app leaves saved sign-ins on disk.</details>

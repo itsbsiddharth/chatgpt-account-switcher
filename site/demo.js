@@ -43,9 +43,9 @@ const list = document.querySelector('#accounts')
 const statusLine = document.querySelector('[role=status]')
 let active = 0
 
-function meter(value, reset) {
+function meter(value, reset, label) {
   return `<div class="meter ${value < 20 ? 'low' : ''}">
-    ${value}%<progress max="100" value="${value}" aria-label="Remaining"></progress>
+    ${value}%<progress max="100" value="${value}" aria-label="${label} remaining"></progress>
     <small>Resets in <bdi>${reset}</bdi></small></div>`
 }
 
@@ -53,20 +53,20 @@ profiles.forEach(([name, plan, hours, next, week, weeklyReset], index) => {
   const row = document.createElement('div')
   row.className = 'grid row'
   row.innerHTML = `<div>${name}<small>${plan}<span> · Active</span></small></div>
-    ${meter(hours, next)}${meter(week, weeklyReset)}<button type="button"></button>`
+    ${meter(hours, next, name + " five-hour allowance")}${meter(week, weeklyReset, name + " weekly allowance")}<button type="button"></button>`
   list.append(row)
   row.querySelector('button').onclick = () => {
+    if (list.ariaBusy === "true") return
     if (index === active) {
-      statusLine.textContent = 'ChatGPT opens with ' + name + ' in this demo.'
+      statusLine.textContent = 'In the app, this opens ChatGPT as ' + name + '.'
       return
     }
-    list.inert = true
+    list.ariaBusy = "true"
     statusLine.textContent = 'Reopening ChatGPT with ' + name + '…'
     setTimeout(() => {
       active = index
       update()
-      list.inert = false
-      row.querySelector('button').focus({preventScroll:true})
+      list.ariaBusy = "false"
       statusLine.textContent = name + ' is active in ChatGPT and Codex.'
     }, 700)
   }
